@@ -144,6 +144,13 @@ pub const MODULES: &[ModuleDef] = &[
         backing: Backing::Commands,
         introduced: None,
     },
+    ModuleDef {
+        id: "party",
+        label: "Party Games",
+        description: "Truth or dare, would you rather, trivia, 8-ball and other party games.",
+        backing: Backing::Commands,
+        introduced: None,
+    },
 ];
 
 #[derive(Debug)]
