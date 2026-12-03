@@ -1,3 +1,5 @@
+use serenity::all::User;
+
 const FENCE: &str = "```";
 
 #[must_use]
@@ -32,4 +34,42 @@ pub fn close_fence(out: &mut String) {
         out.push('\n');
         out.push_str(FENCE);
     }
+}
+
+#[must_use]
+pub fn escape_markdown(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        if matches!(
+            c,
+            '\\' | '*' | '_' | '~' | '|' | '`' | '>' | '[' | ']' | '(' | ')' | '#'
+        ) {
+            out.push('\\');
+        }
+        out.push(c);
+    }
+    out
+}
+
+/// Lists the first `shown` ids as mentions, then `+N more`; `-` when empty.
+#[must_use]
+pub fn mentions(ids: &[u64], shown: usize) -> String {
+    if ids.is_empty() {
+        return "-".to_owned();
+    }
+    let listed = ids
+        .iter()
+        .take(shown)
+        .map(|id| format!("<@{id}>"))
+        .collect::<Vec<_>>()
+        .join(" ");
+    match ids.len().checked_sub(shown) {
+        Some(extra) if extra > 0 => format!("{listed} +{extra} more"),
+        _ => listed,
+    }
+}
+
+#[must_use]
+pub fn display_name<'a>(user: &'a User, nick: Option<&'a str>) -> &'a str {
+    nick.unwrap_or_else(|| user.display_name())
 }

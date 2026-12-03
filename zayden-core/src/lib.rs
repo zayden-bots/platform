@@ -90,6 +90,11 @@ pub mod html;
 pub mod limits;
 
 pub mod text;
+pub use text::{display_name, escape_markdown, mentions};
+pub mod builders;
+pub use builders::{button, button_row, guild_command};
+pub mod respond;
+pub use respond::{edit_if_present, reply, reply_component, update};
 
 pub mod format_num;
 pub use format_num::FormatNum;
@@ -104,7 +109,7 @@ pub mod snowflake;
 pub use snowflake::{as_i64, as_u64};
 
 pub mod timestamp;
-pub use timestamp::{jiff_to_serenity, serenity_to_jiff};
+pub use timestamp::{after_now, jiff_to_serenity, serenity_to_jiff};
 
 pub mod timezone;
 pub use timezone::{UserTimezone, locale_to_timezone};

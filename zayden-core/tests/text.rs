@@ -84,3 +84,16 @@ fn truncating_inside_a_fence_closes_it_before_the_ellipsis() {
 
     assert!(out.matches("```").count().is_multiple_of(2), "{out}");
 }
+
+#[test]
+fn escape_markdown_escapes_specials() {
+    assert_eq!(zayden_core::text::escape_markdown("[a](b)*"), "\\[a\\]\\(b\\)\\*");
+    assert_eq!(zayden_core::text::escape_markdown("plain"), "plain");
+}
+
+#[test]
+fn mentions_lists_then_counts_overflow() {
+    assert_eq!(zayden_core::text::mentions(&[], 2), "-");
+    assert_eq!(zayden_core::text::mentions(&[1, 2], 2), "<@1> <@2>");
+    assert_eq!(zayden_core::text::mentions(&[1, 2, 3], 2), "<@1> <@2> +1 more");
+}
