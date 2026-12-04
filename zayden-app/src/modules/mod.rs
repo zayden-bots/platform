@@ -151,6 +151,13 @@ pub const MODULES: &[ModuleDef] = &[
         backing: Backing::Commands,
         introduced: Some(Timestamp::constant(1_796_342_400, 0)),
     },
+    ModuleDef {
+        id: "arcade",
+        label: "Arcade",
+        description: "Pie catch, hangman, word scramble and a counting channel.",
+        backing: Backing::Commands,
+        introduced: Some(Timestamp::constant(1_796_342_400, 0)),
+    },
 ];
 
 #[derive(Debug)]
