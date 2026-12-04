@@ -10,7 +10,6 @@ use serenity::all::{
     InteractionContext,
 };
 
-#[must_use]
 pub fn guild_command(
     name: &'static str,
     description: &'static str,
@@ -20,7 +19,6 @@ pub fn guild_command(
         .contexts(vec![InteractionContext::Guild].into())
 }
 
-#[must_use]
 pub fn button(
     custom_id: impl Display,
     label: impl Into<Cow<'static, str>>,
@@ -29,7 +27,6 @@ pub fn button(
     CreateButton::new(custom_id.to_string()).label(label).style(style)
 }
 
-#[must_use]
 pub fn button_row(buttons: Vec<CreateButton<'static>>) -> CreateComponent<'static> {
     CreateComponent::ActionRow(CreateActionRow::buttons(buttons))
 }

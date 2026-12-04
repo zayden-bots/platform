@@ -99,6 +99,9 @@ pub use respond::{edit_if_present, reply, reply_component, update};
 pub mod format_num;
 pub use format_num::FormatNum;
 
+pub mod cooldown;
+pub use cooldown::{Cooldown, CooldownScope, CooldownSubject, Cooldowns};
+
 pub mod scope;
 pub use scope::{CommandMetadata, CommandScope, IdMatch};
 

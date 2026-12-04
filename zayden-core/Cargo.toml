@@ -18,7 +18,7 @@ dashmap = { workspace = true }
 jiff = { workspace = true, features = ["std", "tz-system", "tz-fat", "tzdb-bundle-platform", "tzdb-zoneinfo"] }
 jiff-cron = { workspace = true }
 metrics = { workspace = true }
-moka = { workspace = true, features = ["future"] }
+moka = { workspace = true, features = ["future", "sync"] }
 secrecy = { workspace = true }
 serenity = { workspace = true, features = ["rustls_backend", "gateway"] }
 serde = { workspace = true, features = ["derive"] }

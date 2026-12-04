@@ -2,6 +2,7 @@ use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
+use jiff::Timestamp;
 use serenity::all::{
     CommandInteraction,
     ComponentInteraction,
@@ -20,6 +21,7 @@ use zayden_app::entitlement::{EntitlementScope, Tier};
 use zayden_app::modules::ModuleStates;
 use zayden_app::state::AppState;
 pub use zayden_core::OverlapError;
+use zayden_core::cooldown::CooldownPeriod;
 use zayden_core::ctx::{AutocompleteCtx, ComponentCtx, InvocationCtx, ModalCtx};
 use zayden_core::error::HandlerError;
 use zayden_core::module::{
@@ -30,7 +32,7 @@ use zayden_core::module::{
 };
 pub use zayden_core::registry::RegistryBuilder;
 use zayden_core::scope::CommandScope;
-use zayden_core::{DispatchMap, Identity};
+use zayden_core::{CooldownSubject, Cooldowns, DispatchMap, Identity};
 
 const MODULE_OFF: &str = "This module is turned off for this server.";
 
@@ -39,6 +41,7 @@ pub struct CommandRegistry {
     components: DispatchMap<dyn ModuleComponent>,
     modals: DispatchMap<dyn ModuleModal>,
     autocompletes: HashMap<Cow<'static, str>, Arc<dyn ModuleAutocomplete>>,
+    cooldowns: Cooldowns<(u64, String, CooldownSubject)>,
 }
 
 impl CommandRegistry {
@@ -50,6 +53,7 @@ impl CommandRegistry {
             components: parts.components,
             modals: parts.modals,
             autocompletes: parts.autocompletes,
+            cooldowns: Cooldowns::new(),
         })
     }
 
@@ -112,7 +116,8 @@ impl CommandRegistry {
             return Some(Ok(()));
         }
 
-        let required = cmd.metadata().required_tier;
+        let metadata = cmd.metadata();
+        let required = metadata.required_tier;
         if required != Tier::Free {
             let scope = interaction.guild_id.map_or_else(
                 || EntitlementScope::User(interaction.user.id.get()),
@@ -130,8 +135,66 @@ impl CommandRegistry {
             }
         }
 
+        let cooldown = cmd.cooldown(interaction);
+        let mut acquired = None;
+        if let Some(cooldown) = cooldown {
+            let period = match cooldown.period {
+                CooldownPeriod::Fixed(period) => Some(period),
+                CooldownPeriod::PerTier { .. } => {
+                    let tier = match interaction.guild_id {
+                        Some(guild_id) => {
+                            zayden_core::tier::server_tier(
+                                &ctx.http,
+                                &app.entitlements,
+                                guild_id,
+                            )
+                            .await
+                        },
+                        None => {
+                            app.entitlements
+                                .user_tier(interaction.user.id.get())
+                                .await
+                        },
+                    };
+                    cooldown.period_for(tier)
+                },
+            };
+
+            if let Some(period) = period {
+                let subject = cooldown.subject(
+                    interaction.guild_id,
+                    interaction.channel_id,
+                    interaction.user.id,
+                );
+                let key = (
+                    me.application_id.get(),
+                    cooldown.bucket_or(&interaction.data.name).to_owned(),
+                    subject,
+                );
+                match self.cooldowns.try_acquire(key.clone(), period) {
+                    Ok(lease) => acquired = Some((key, lease)),
+                    Err(remaining) => {
+                        let content = zayden_core::cooldown::message(
+                            cooldown.message,
+                            remaining,
+                            Timestamp::now().as_second(),
+                        );
+                        reply_ephemeral(ctx, interaction, content).await;
+                        span.record("outcome", "cooldown");
+                        return Some(Ok(()));
+                    },
+                }
+            }
+        }
+
         let cx = InvocationCtx { ctx, interaction, app, me };
         let result = cmd.run(&cx).instrument(span.clone()).await;
+        if result.is_err()
+            && cooldown.is_some_and(|cooldown| cooldown.release_on_error)
+            && let Some((key, lease)) = acquired
+        {
+            self.cooldowns.release(key, lease);
+        }
         span.record("outcome", outcome(&result));
         Some(result)
     }

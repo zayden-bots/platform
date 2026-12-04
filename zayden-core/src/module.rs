@@ -1,11 +1,12 @@
 use std::borrow::Cow;
 
 use async_trait::async_trait;
-use serenity::all::{CreateCommand, FullEvent, Message};
+use serenity::all::{CommandInteraction, CreateCommand, FullEvent, Message};
 use zayden_app::entitlement::Tier;
 use zayden_app::tasks::Task;
 
 use crate::Identity;
+use crate::cooldown::Cooldown;
 use crate::cron::{CronCtx, CronResult, WorkerJobResult};
 use crate::ctx::{
     AutocompleteCtx,
@@ -159,6 +160,11 @@ pub trait ModuleCommand: Send + Sync {
 
     fn metadata(&self) -> CommandMetadata {
         CommandMetadata::default()
+    }
+
+    /// Source of truth for enforcement; defaults to `metadata().cooldown`.
+    fn cooldown(&self, _interaction: &CommandInteraction) -> Option<Cooldown> {
+        self.metadata().cooldown
     }
 
     async fn run(&self, cx: &InvocationCtx<'_>) -> Result<(), HandlerError>;

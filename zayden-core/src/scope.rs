@@ -1,8 +1,9 @@
 use std::borrow::Cow;
 
-use jiff::SignedDuration;
 use serenity::all::{GuildId, Permissions};
 use zayden_app::entitlement::Tier;
+
+use crate::cooldown::Cooldown;
 
 #[derive(Debug, Clone, Default)]
 pub enum CommandScope {
@@ -16,7 +17,7 @@ pub enum CommandScope {
 pub struct CommandMetadata {
     pub required_tier: Tier,
     pub required_perms: Permissions,
-    pub cooldown: Option<SignedDuration>,
+    pub cooldown: Option<Cooldown>,
 }
 
 impl Default for CommandMetadata {
