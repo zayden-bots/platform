@@ -158,6 +158,13 @@ pub const MODULES: &[ModuleDef] = &[
         backing: Backing::Commands,
         introduced: Some(Timestamp::constant(1_796_342_400, 0)),
     },
+    ModuleDef {
+        id: "discover",
+        label: "Discover",
+        description: "Daily chess puzzle, animal pictures and free-game alerts.",
+        backing: Backing::Commands,
+        introduced: Some(Timestamp::constant(1_796_342_400, 0)),
+    },
 ];
 
 #[derive(Debug)]
