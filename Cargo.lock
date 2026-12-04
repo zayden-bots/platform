@@ -3950,7 +3950,7 @@ dependencies = [
 [[package]]
 name = "schema"
 version = "1.0.0"
-source = "git+https://github.com/zayden-bots/schema#76c30df9e40037a27b7515f7779d48c01a0f97cc"
+source = "git+https://github.com/zayden-bots/schema#008cb07ac5405ebd2fab59cd592778d3b9df916f"
 dependencies = [
  "sqlx",
 ]
