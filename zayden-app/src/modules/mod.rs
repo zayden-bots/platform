@@ -149,7 +149,7 @@ pub const MODULES: &[ModuleDef] = &[
         label: "Party Games",
         description: "Truth or dare, would you rather, trivia, 8-ball and other party games.",
         backing: Backing::Commands,
-        introduced: None,
+        introduced: Some(Timestamp::constant(1_796_342_400, 0)),
     },
 ];
 
