@@ -154,7 +154,14 @@ pub const MODULES: &[ModuleDef] = &[
     ModuleDef {
         id: "arcade",
         label: "Arcade",
-        description: "Pie catch, hangman, word scramble and a counting channel.",
+        description: "Pie catch, hangman and word scramble.",
+        backing: Backing::Commands,
+        introduced: Some(Timestamp::constant(1_796_342_400, 0)),
+    },
+    ModuleDef {
+        id: "counting",
+        label: "Counting",
+        description: "Counting channels with math, saves, stats and leaderboards.",
         backing: Backing::Commands,
         introduced: Some(Timestamp::constant(1_796_342_400, 0)),
     },

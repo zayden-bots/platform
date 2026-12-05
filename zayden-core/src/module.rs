@@ -27,6 +27,8 @@ pub enum EventKind {
     GuildCreate,
     GuildMemberRemoval,
     Message,
+    MessageUpdate,
+    MessageDelete,
     ReactionAdd,
     ReactionRemove,
     PresenceUpdate,
@@ -34,6 +36,7 @@ pub enum EventKind {
     VoiceStateUpdate,
     ThreadCreate,
     ThreadDelete,
+    ChannelDelete,
 }
 
 impl EventKind {
@@ -47,6 +50,8 @@ impl EventKind {
             FullEvent::GuildCreate { .. } => Some(Self::GuildCreate),
             FullEvent::GuildMemberRemoval { .. } => Some(Self::GuildMemberRemoval),
             FullEvent::Message { .. } => Some(Self::Message),
+            FullEvent::MessageUpdate { .. } => Some(Self::MessageUpdate),
+            FullEvent::MessageDelete { .. } => Some(Self::MessageDelete),
             FullEvent::ReactionAdd { .. } => Some(Self::ReactionAdd),
             FullEvent::ReactionRemove { .. } => Some(Self::ReactionRemove),
             FullEvent::PresenceUpdate { .. } => Some(Self::PresenceUpdate),
@@ -54,6 +59,7 @@ impl EventKind {
             FullEvent::VoiceStateUpdate { .. } => Some(Self::VoiceStateUpdate),
             FullEvent::ThreadCreate { .. } => Some(Self::ThreadCreate),
             FullEvent::ThreadDelete { .. } => Some(Self::ThreadDelete),
+            FullEvent::ChannelDelete { .. } => Some(Self::ChannelDelete),
             _ => None,
         }
     }
