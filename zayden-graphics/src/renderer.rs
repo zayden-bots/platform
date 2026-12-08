@@ -2,6 +2,7 @@ use std::sync::{Arc, OnceLock};
 
 use resvg::tiny_skia::{Pixmap, PixmapPaint, Transform};
 use resvg::usvg;
+use resvg::usvg::{FontdbResolver, fontdb};
 use tokio::sync::Semaphore;
 
 use crate::error::GraphicsError;
@@ -30,7 +31,8 @@ pub struct Overlay {
 }
 
 pub struct Renderer {
-    fonts: Arc<usvg::fontdb::Database>,
+    fonts: Arc<fontdb::Database>,
+    resolver: Arc<FontdbResolver>,
     family: String,
     permits: Semaphore,
 }
@@ -52,9 +54,11 @@ fn init() -> Option<Renderer> {
 
 impl Renderer {
     #[must_use]
-    pub fn with_fonts(fonts: Arc<usvg::fontdb::Database>, family: String) -> Self {
+    pub fn with_fonts(fonts: Arc<fontdb::Database>, family: String) -> Self {
+        let db = Arc::clone(&fonts);
         Self {
             fonts,
+            resolver: Arc::new(FontdbResolver::new(move || db)),
             family,
             permits: Semaphore::new(
                 usize::try_from(RENDER_BUDGET_MP).unwrap_or(usize::MAX),
@@ -96,11 +100,11 @@ impl Renderer {
             .await
             .map_err(|_e| GraphicsError::SemaphoreClosed)?;
 
-        let fonts = Arc::clone(&self.fonts);
+        let resolver = Arc::clone(&self.resolver);
         let family = self.family.clone();
 
         tokio::task::spawn_blocking(move || {
-            rasterise(&svg, canvas, overlays, fonts, family)
+            rasterise(&svg, canvas, overlays, &resolver, family)
         })
         .await
         .map_err(|_e| GraphicsError::RenderTaskFailed)?
@@ -134,14 +138,13 @@ fn rasterise(
     svg: &str,
     canvas: Canvas,
     overlays: Vec<Overlay>,
-    fonts: Arc<usvg::fontdb::Database>,
+    fonts: &FontdbResolver,
     family: String,
 ) -> Result<Vec<u8>, GraphicsError> {
-    let mut options =
-        usvg::Options { font_family: family, ..usvg::Options::default() };
-    options.fontdb = fonts;
+    let options = usvg::Options { font_family: family, ..usvg::Options::default() };
+    let resolvers = usvg::Resolvers { font: fonts, ..usvg::Resolvers::default() };
 
-    let tree = usvg::Tree::from_str(svg, &options)?;
+    let tree = usvg::Tree::from_str(svg, &options, &resolvers)?;
 
     let size = tree.size().to_int_size();
     if size.width() != canvas.width || size.height() != canvas.height {
