@@ -108,6 +108,17 @@ pub use scope::{CommandMetadata, CommandScope, IdMatch};
 pub mod tier;
 pub use tier::{guild_owner, invalidate_guild_owner, server_tier};
 
+pub mod staff;
+pub use staff::{
+    ELEVATED_PERMISSIONS,
+    StaffLevel,
+    can_manage_roles,
+    is_safe_role,
+    is_staff,
+    role_below_member,
+    staff_level,
+};
+
 pub mod snowflake;
 pub use snowflake::{as_i64, as_u64};
 
