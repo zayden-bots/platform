@@ -6,6 +6,7 @@ pub mod error;
 pub mod events;
 pub mod guilds;
 pub mod modules;
+pub mod parents;
 pub mod services;
 pub mod serving;
 pub mod state;

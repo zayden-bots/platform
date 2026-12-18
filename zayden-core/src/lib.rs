@@ -30,6 +30,7 @@ pub use cron::{
     CronCtx,
     CronJob,
     CronResult,
+    JobRunner,
     PendingJob,
     Scheduled,
     WorkerActionFn,
@@ -66,12 +67,14 @@ pub mod retry;
 pub use retry::{
     RetryBudget,
     is_transient,
+    reqwest_is_transient,
     retry,
     retry_transient,
     status_is_transient,
 };
 
 pub mod announce;
+pub mod feed;
 
 pub mod templates;
 
@@ -92,6 +95,7 @@ pub mod limits;
 pub mod text;
 pub use text::{display_name, escape_markdown, mentions};
 pub mod builders;
+pub mod paginate;
 pub use builders::{button, button_row, guild_command};
 pub mod respond;
 pub use respond::{edit_if_present, reply, reply_component, update};
@@ -106,13 +110,15 @@ pub mod scope;
 pub use scope::{CommandMetadata, CommandScope, IdMatch};
 
 pub mod tier;
-pub use tier::{guild_owner, invalidate_guild_owner, server_tier};
+pub use tier::{feature_tier, guild_owner, invalidate_guild_owner, server_tier};
+pub use zayden_app::entitlement::Feature;
 
 pub mod staff;
 pub use staff::{
     ELEVATED_PERMISSIONS,
     StaffLevel,
     can_manage_roles,
+    is_grantable,
     is_safe_role,
     is_staff,
     role_below_member,

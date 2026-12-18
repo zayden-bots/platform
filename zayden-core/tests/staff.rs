@@ -1,8 +1,9 @@
-use serenity::all::Permissions;
+use serenity::all::{Permissions, Role};
 use zayden_core::{
     ELEVATED_PERMISSIONS,
     StaffLevel,
     can_manage_roles,
+    is_grantable,
     is_safe_role,
     is_staff,
 };
@@ -63,4 +64,36 @@ fn safe_role_rules() {
     assert!(!is_safe_role(1, 2, true, plain));
     assert!(!is_safe_role(1, 2, false, ELEVATED_PERMISSIONS));
     assert!(!is_safe_role(1, 2, false, Permissions::KICK_MEMBERS));
+}
+
+#[expect(
+    clippy::expect_used,
+    reason = "a free helper sits outside the #[test] items clippy.toml exempts"
+)]
+fn role(id: u64, managed: bool, permissions: Permissions) -> Role {
+    serde_json::from_value(serde_json::json!({
+        "id": id.to_string(),
+        "guild_id": "100",
+        "name": "role",
+        "color": 0,
+        "colors": { "primary_color": 0 },
+        "hoist": false,
+        "position": 1,
+        "permissions": permissions.bits().to_string(),
+        "managed": managed,
+        "mentionable": false,
+        "flags": 0,
+    }))
+    .expect("the role JSON is valid")
+}
+
+#[test]
+fn grantable_follows_safe_role_rules() {
+    let plain = Permissions::SEND_MESSAGES;
+
+    assert!(is_grantable(&role(200, false, plain)));
+    assert!(!is_grantable(&role(100, false, plain)));
+    assert!(!is_grantable(&role(200, true, plain)));
+    assert!(!is_grantable(&role(200, false, Permissions::ADMINISTRATOR)));
+    assert!(!is_grantable(&role(200, false, Permissions::MANAGE_ROLES)));
 }

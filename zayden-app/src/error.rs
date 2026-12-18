@@ -22,3 +22,24 @@ pub enum AppError {
     #[error("module `{0}` is command-backed but no command is tagged with it")]
     ModuleWithoutCommands(&'static str),
 }
+
+#[derive(Debug, Error)]
+pub enum CfProxyError {
+    #[error(transparent)]
+    Request(#[from] reqwest::Error),
+
+    #[error("{0}")]
+    Rejected(String),
+
+    #[error("missing solution")]
+    MissingSolution,
+}
+
+#[derive(Debug, Error)]
+pub enum TaskError {
+    #[error(transparent)]
+    Sqlx(#[from] sqlx::Error),
+
+    #[error(transparent)]
+    Json(#[from] serde_json::Error),
+}

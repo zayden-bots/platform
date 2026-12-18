@@ -131,7 +131,7 @@ pub struct BotConfig {
     pub error_log_webhook: Option<SecretString>,
     pub normal_log_webhook: Option<SecretString>,
 
-    pub flaresolverr_url: Option<String>,
+    pub cf_proxy_url: Option<String>,
 
     pub deadlock_api_key: Option<SecretString>,
 
@@ -269,7 +269,7 @@ impl BotConfig {
                 .or_else(|| env::var("NORMAL_LOG_WEBHOOK").ok())
                 .map(SecretString::from),
 
-            flaresolverr_url: env::var("FLARESOLVERR_URL").ok(),
+            cf_proxy_url: env::var("CF_PROXY_URL").ok(),
 
             deadlock_api_key: env::var("DEADLOCK_API_KEY")
                 .ok()

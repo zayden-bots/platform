@@ -23,6 +23,14 @@ pub fn status_is_transient(status: StatusCode) -> bool {
 }
 
 #[must_use]
+pub fn reqwest_is_transient(error: &reqwest::Error) -> bool {
+    error.is_timeout()
+        || error.is_connect()
+        || error.is_request()
+        || error.status().is_some_and(status_is_transient)
+}
+
+#[must_use]
 pub fn is_transient(error: &serenity::Error) -> bool {
     let serenity::Error::Http(http) = error else {
         return false;

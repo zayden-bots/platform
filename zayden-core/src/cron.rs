@@ -1,13 +1,18 @@
 use std::cmp::Ordering;
+use std::collections::HashMap;
 use std::fmt::Debug;
 use std::pin::Pin;
 use std::str::FromStr;
 use std::sync::Arc;
+use std::time::Duration;
 
 use jiff::Timestamp;
 use jiff_cron::{Schedule, jiff as cron_jiff};
 use serenity::all::Context;
 use sqlx::PgPool;
+use tokio::task::JoinHandle;
+use tokio::time::timeout;
+use tracing::{Instrument, error, info_span, warn};
 use zayden_app::state::AppState;
 
 use crate::delivery::WebhookPool;
@@ -244,5 +249,63 @@ impl Debug for CronJob {
             .field("schedule", &self.schedule)
             .field("action_fn", &"<fn>")
             .finish()
+    }
+}
+
+#[derive(Default)]
+pub struct JobRunner {
+    running: HashMap<String, JoinHandle<()>>,
+}
+
+impl JobRunner {
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn spawn(
+        &mut self,
+        id: &str,
+        fut: impl Future<Output = ()> + Send + 'static,
+    ) -> bool {
+        self.running.retain(|_, handle| !handle.is_finished());
+
+        if self.running.contains_key(id) {
+            warn!(job = id, "previous run still going; skipped");
+            return false;
+        }
+
+        let span = info_span!("cron_job", job = id);
+        let job_id = id.to_owned();
+        let handle = tokio::spawn(async move {
+            if let Err(e) = tokio::spawn(fut.instrument(span)).await {
+                error!(job = job_id, error = ?e, "worker job panicked");
+            }
+        });
+        self.running.insert(id.to_owned(), handle);
+        true
+    }
+
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.running.len()
+    }
+
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.running.is_empty()
+    }
+
+    pub async fn drain(self, timeout_after: Duration) {
+        let remaining = self.running.len();
+        if timeout(
+            timeout_after,
+            futures::future::join_all(self.running.into_values()),
+        )
+        .await
+        .is_err()
+        {
+            warn!(running = remaining, "worker jobs still running at shutdown");
+        }
     }
 }

@@ -2,6 +2,8 @@ use jiff::Timestamp;
 use jiff_sqlx::ToSqlx;
 use sqlx::PgPool;
 
+use crate::parents::ensure_guild;
+
 pub const RETENTION_DAYS: i32 = 30;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -56,12 +58,7 @@ impl GuildPresence {
     ) -> sqlx::Result<JoinKind> {
         let mut tx = pool.begin().await?;
 
-        sqlx::query!(
-            "INSERT INTO guilds (id) VALUES ($1) ON CONFLICT (id) DO NOTHING",
-            guild_id
-        )
-        .execute(&mut *tx)
-        .await?;
+        ensure_guild(&mut *tx, guild_id).await?;
 
         let own = sqlx::query!(
             r#"SELECT joined_at AS "joined_at: jiff_sqlx::Timestamp",

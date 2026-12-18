@@ -85,6 +85,16 @@ pub const fn is_safe_role(
     role_id != guild_id && !managed && !permissions.intersects(ELEVATED_PERMISSIONS)
 }
 
+#[must_use]
+pub fn is_grantable(role: &Role) -> bool {
+    is_safe_role(
+        role.guild_id.get(),
+        role.id.get(),
+        role.managed(),
+        role.permissions,
+    )
+}
+
 pub async fn role_below_member(
     http: &Http,
     guild_id: GuildId,

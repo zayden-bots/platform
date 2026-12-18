@@ -198,6 +198,15 @@ pub trait ModuleComponent: Send + Sync {
 #[async_trait]
 pub trait ModuleModal: Send + Sync {
     fn id_match(&self) -> IdMatch;
+
+    fn module(&self) -> Option<&'static str> {
+        None
+    }
+
+    fn required_tier(&self) -> Tier {
+        Tier::Free
+    }
+
     async fn run(&self, cx: &ModalCtx<'_>) -> Result<(), HandlerError>;
 }
 

@@ -279,8 +279,43 @@ impl CommandRegistry {
         me: Identity,
     ) -> Option<Result<(), HandlerError>> {
         let modal = Arc::clone(self.modals.lookup(&interaction.data.custom_id)?);
+        let span = info_span!(
+            "modal",
+            module = modal.module().unwrap_or("core"),
+            outcome = Empty,
+        );
+
+        if let (Some(module), Some(guild_id)) =
+            (modal.module(), interaction.guild_id)
+            && module_disabled(&app, me, guild_id, module).await
+        {
+            reply_modal_ephemeral(ctx, interaction, MODULE_OFF.to_string()).await;
+            span.record("outcome", "disabled");
+            return Some(Ok(()));
+        }
+
+        let required = modal.required_tier();
+        if required != Tier::Free {
+            let scope = interaction.guild_id.map_or_else(
+                || EntitlementScope::User(interaction.user.id.get()),
+                |gid| {
+                    EntitlementScope::UserInGuild(
+                        interaction.user.id.get(),
+                        gid.get(),
+                    )
+                },
+            );
+            if !app.entitlements.allows(scope, required).await {
+                reply_modal_ephemeral(ctx, interaction, upgrade_message(&app)).await;
+                span.record("outcome", "upgrade_required");
+                return Some(Ok(()));
+            }
+        }
+
         let cx = ModalCtx { ctx, interaction, app, me };
-        Some(modal.run(&cx).await)
+        let result = modal.run(&cx).instrument(span.clone()).await;
+        span.record("outcome", outcome(&result));
+        Some(result)
     }
 
     pub async fn run_autocomplete(
@@ -340,6 +375,20 @@ async fn reply_component_ephemeral(
 
     if let Err(e) = interaction.create_response(&ctx.http, response).await {
         warn!(?e, "failed to send ephemeral component reply");
+    }
+}
+
+async fn reply_modal_ephemeral(
+    ctx: &Context,
+    interaction: &ModalInteraction,
+    content: String,
+) {
+    let response = CreateInteractionResponse::Message(
+        CreateInteractionResponseMessage::new().ephemeral(true).content(content),
+    );
+
+    if let Err(e) = interaction.create_response(&ctx.http, response).await {
+        warn!(?e, "failed to send ephemeral modal reply");
     }
 }
 

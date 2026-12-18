@@ -19,7 +19,7 @@ jiff-sqlx = { workspace = true, features = ["postgres"] }
 metrics = { workspace = true }
 metrics-exporter-prometheus = { workspace = true }
 moka = { workspace = true, features = ["future"] }
-reqwest = { workspace = true, features = ["rustls", "json"] }
+reqwest = { workspace = true, features = ["rustls", "json", "query"] }
 secrecy = { workspace = true }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true, features = ["std"] }

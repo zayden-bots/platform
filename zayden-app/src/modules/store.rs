@@ -10,6 +10,7 @@ use sqlx::PgPool;
 use super::command_modules;
 use crate::events::Channel;
 use crate::guilds::JoinKind;
+use crate::parents::ensure_guild;
 
 pub type ModuleStates = HashMap<String, bool>;
 
@@ -92,12 +93,7 @@ impl ModuleStore {
     ) -> Result<Arc<ModuleStates>, sqlx::Error> {
         let mut tx = self.db.begin().await?;
 
-        sqlx::query!(
-            "INSERT INTO guilds (id) VALUES ($1) ON CONFLICT (id) DO NOTHING",
-            guild_id
-        )
-        .execute(&mut *tx)
-        .await?;
+        ensure_guild(&mut *tx, guild_id).await?;
 
         #[expect(
             trivial_casts,
@@ -172,12 +168,7 @@ impl ModuleStore {
     ) -> Result<(), sqlx::Error> {
         let mut tx = self.db.begin().await?;
 
-        sqlx::query!(
-            "INSERT INTO guilds (id) VALUES ($1) ON CONFLICT (id) DO NOTHING",
-            guild_id
-        )
-        .execute(&mut *tx)
-        .await?;
+        ensure_guild(&mut *tx, guild_id).await?;
 
         sqlx::query!(
             "INSERT INTO guild_app_modules (guild_id, application_id, module, enabled)

@@ -8,6 +8,7 @@ use tokio::sync::broadcast::{Receiver, Sender};
 use tracing::warn;
 
 use crate::events::AppEvent;
+use crate::parents::ensure_guild;
 
 pub trait SettingsRow: Sized + Send + Sync + Clone + 'static {
     const TABLE: &'static str;
@@ -64,12 +65,7 @@ impl<Row: SettingsRow> SettingsStore<Row> {
     }
 
     async fn seed_guild(&self, guild_id: i64) -> Result<(), sqlx::Error> {
-        sqlx::query!(
-            "INSERT INTO guilds (id) VALUES ($1) ON CONFLICT (id) DO NOTHING",
-            guild_id
-        )
-        .execute(&self.db)
-        .await?;
+        ensure_guild(&self.db, guild_id).await?;
 
         Ok(())
     }

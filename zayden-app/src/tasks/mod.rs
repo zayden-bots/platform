@@ -1,3 +1,4 @@
+pub mod debounce;
 mod store;
 
 use jiff::Timestamp;

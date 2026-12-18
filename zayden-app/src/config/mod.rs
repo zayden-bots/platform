@@ -1,4 +1,5 @@
 pub mod bot_config;
+pub mod guild_settings;
 pub mod radio;
 pub mod registry;
 pub mod settings_store;
@@ -14,6 +15,7 @@ pub use bot_config::{
     PelicanSaveConfig,
     YoutubeConfig,
 };
+pub use guild_settings::{GUILD_SETTINGS_TTL, GuildSettings};
 pub use radio::{Genre, RadioStation};
 pub use registry::SettingsRegistry;
 pub use settings_store::{SettingsRow, SettingsStore};

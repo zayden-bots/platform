@@ -1,13 +1,11 @@
-use std::collections::HashMap;
 use std::time::Duration;
 
-use futures::future;
 use jiff::{SignedDuration, Timestamp};
-use tokio::task::JoinHandle;
-use tokio::time::{sleep, timeout};
-use tracing::{Instrument, debug, error, info_span, warn};
+use tokio::time::sleep;
+use tracing::debug;
 use zayden_core::{
     CronCtx,
+    JobRunner,
     PendingJob,
     WorkerJob,
     earliest_pending,
@@ -24,7 +22,7 @@ pub(super) async fn run(
     shutdown: impl Future<Output = ()>,
 ) -> Result<()> {
     tokio::pin!(shutdown);
-    let mut running: HashMap<String, JoinHandle<()>> = HashMap::new();
+    let mut runner = JobRunner::new();
 
     loop {
         let now = Timestamp::now();
@@ -54,24 +52,9 @@ pub(super) async fn run(
         }
 
         if !pending_jobs.is_empty() {
-            running.retain(|_, handle| !handle.is_finished());
-
             for job in pending_jobs {
-                if running.contains_key(&job.id) {
-                    warn!(job = job.id, "previous run still going; skipped");
-                    continue;
-                }
-
-                let id = job.id.clone();
                 let action = (job.action)(cx.clone());
-                let span = info_span!("cron_job", job = job.id);
-                let job_id = id.clone();
-                let handle = tokio::spawn(async move {
-                    if let Err(e) = tokio::spawn(action.instrument(span)).await {
-                        error!(job = job_id, error = ?e, "worker job panicked");
-                    }
-                });
-                running.insert(id, handle);
+                runner.spawn(&job.id, action);
             }
         }
 
@@ -81,9 +64,6 @@ pub(super) async fn run(
         }
     }
 
-    let remaining = running.len();
-    if timeout(DRAIN, future::join_all(running.into_values())).await.is_err() {
-        warn!(running = remaining, "worker jobs still running at shutdown");
-    }
+    runner.drain(DRAIN).await;
     Ok(())
 }

@@ -2,6 +2,7 @@ use secrecy::{ExposeSecret, SecretString};
 use sqlx::PgPool;
 
 use super::{AppKind, ApplicationError, Keyring, SealedToken, Slot};
+use crate::parents::ensure_guild;
 
 const DEFAULT_SLOT_INDEX: &str = "applications_default_slot_idx";
 
@@ -141,12 +142,7 @@ impl ApplicationStore {
     ) -> Result<(), ApplicationError> {
         let mut tx = pool.begin().await?;
 
-        sqlx::query!(
-            "INSERT INTO guilds (id) VALUES ($1) ON CONFLICT (id) DO NOTHING",
-            guild_id
-        )
-        .execute(&mut *tx)
-        .await?;
+        ensure_guild(&mut *tx, guild_id).await?;
 
         sqlx::query!(
             "INSERT INTO application_guilds
