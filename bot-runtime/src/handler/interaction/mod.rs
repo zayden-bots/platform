@@ -13,8 +13,8 @@ use serenity::all::{
 };
 use tracing::error;
 use zayden_app::state::AppState;
-use zayden_core::Identity;
 use zayden_core::error::HandlerError;
+use zayden_core::{Capabilities, Identity};
 
 mod autocomplete;
 mod command;
@@ -170,6 +170,7 @@ impl Handler {
         ctx: &Context,
         interaction: &Interaction,
         app: Arc<AppState>,
+        caps: Arc<Capabilities>,
         registry: Arc<CommandRegistry>,
         me: Identity,
     ) -> Result<()> {
@@ -179,6 +180,7 @@ impl Handler {
                     ctx,
                     command,
                     Arc::clone(&app),
+                    Arc::clone(&caps),
                     Arc::clone(&registry),
                     me,
                 )
@@ -190,6 +192,7 @@ impl Handler {
                     ctx,
                     autocomplete,
                     Arc::clone(&app),
+                    Arc::clone(&caps),
                     Arc::clone(&registry),
                     me,
                 )
@@ -200,6 +203,7 @@ impl Handler {
                     ctx,
                     component,
                     Arc::clone(&app),
+                    Arc::clone(&caps),
                     Arc::clone(&registry),
                     me,
                 )
@@ -210,6 +214,7 @@ impl Handler {
                     ctx,
                     modal,
                     Arc::clone(&app),
+                    Arc::clone(&caps),
                     Arc::clone(&registry),
                     me,
                 )

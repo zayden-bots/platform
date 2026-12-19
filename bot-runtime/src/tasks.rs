@@ -11,6 +11,7 @@ use zayden_app::events::AppEvent;
 use zayden_app::state::AppState;
 use zayden_app::tasks::{PLATFORM_STALE_AFTER, ScheduledTasks, Task};
 use zayden_core::{
+    Capabilities,
     DM_TASK,
     DmPayload,
     HandlerError,
@@ -31,6 +32,7 @@ const TASK_TIMEOUT: Duration = Duration::from_secs(240);
 pub(crate) fn spawn_task_runner(
     ctx: Context,
     app: Arc<AppState>,
+    caps: Arc<Capabilities>,
     modules: Arc<ModuleSet>,
     me: Identity,
 ) {
@@ -43,7 +45,7 @@ pub(crate) fn spawn_task_runner(
         let application_id = me.application_i64();
 
         loop {
-            let delay = match poll(&ctx, &app, &modules, me, &kinds).await {
+            let delay = match poll(&ctx, &app, &caps, &modules, me, &kinds).await {
                 Ok(true) => continue,
                 Ok(false) => next_delay(&app, application_id, &kinds).await,
                 Err(e) => {
@@ -60,6 +62,7 @@ pub(crate) fn spawn_task_runner(
 async fn poll(
     ctx: &Context,
     app: &Arc<AppState>,
+    caps: &Arc<Capabilities>,
     modules: &Arc<ModuleSet>,
     me: Identity,
     kinds: &[&'static str],
@@ -82,6 +85,7 @@ async fn poll(
     let spawned = batch.into_iter().map(|task| {
         let ctx = ctx.clone();
         let app = Arc::clone(app);
+        let caps = Arc::clone(caps);
         let modules = Arc::clone(modules);
         let owned = task.clone();
         let handle = tokio::spawn(async move {
@@ -89,7 +93,7 @@ async fn poll(
                 if matches!(owned.kind.as_str(), POST_TASK | DM_TASK) {
                     return Some(run_platform(&ctx, &owned).await);
                 }
-                let cx = TaskCtx { ctx: &ctx, app, me };
+                let cx = TaskCtx { ctx: &ctx, app, caps, me };
                 modules.run_task(&cx, &owned).await
             })
             .await

@@ -3,7 +3,7 @@ use std::sync::Arc;
 use serenity::all::{CommandInteraction, Context};
 use tracing::{error, warn};
 use zayden_app::state::AppState;
-use zayden_core::Identity;
+use zayden_core::{Capabilities, Identity};
 
 use crate::handler::Handler;
 use crate::{CommandRegistry, Result};
@@ -13,10 +13,11 @@ impl Handler {
         ctx: &Context,
         interaction: &CommandInteraction,
         app: Arc<AppState>,
+        caps: Arc<Capabilities>,
         registry: Arc<CommandRegistry>,
         me: Identity,
     ) -> Result<()> {
-        match registry.run_autocomplete(ctx, interaction, app, me).await {
+        match registry.run_autocomplete(ctx, interaction, app, caps, me).await {
             Some(Ok(())) => {},
             Some(Err(err)) => {
                 error!(

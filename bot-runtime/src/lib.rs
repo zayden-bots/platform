@@ -152,6 +152,7 @@ impl Boot {
 
         let bot_state_inner = RuntimeState::new();
         let modules = Arc::new(ModuleSet::new(assembly.modules)?);
+        let caps = modules.capabilities(Arc::clone(&app_state));
         let bot_state = Arc::new(RwLock::new(bot_state_inner));
 
         let registry =
@@ -187,6 +188,7 @@ impl Boot {
                 modules,
                 bot_state,
                 registry,
+                caps,
                 cron_started: OnceLock::new(),
                 delivery: OnceLock::new(),
                 me,

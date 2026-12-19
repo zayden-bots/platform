@@ -1,12 +1,16 @@
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 use futures::future::join_all;
 use serenity::all::{FullEvent, Message};
 use tracing::error;
+use zayden_app::state::AppState;
 use zayden_app::tasks::Task;
 use zayden_core::ctx::{EventCtx, StartCtx, TaskCtx};
 use zayden_core::module::{EventKind, Module, Screen};
 use zayden_core::{
+    Capabilities,
+    CapabilityBuilder,
     CronResult,
     HandlerError,
     Identity,
@@ -70,6 +74,14 @@ impl ModuleSet {
             module.register(builder)?;
         }
         Ok(())
+    }
+
+    pub fn capabilities(&self, app: Arc<AppState>) -> Arc<Capabilities> {
+        let mut builder = CapabilityBuilder::new();
+        for module in &self.modules {
+            module.provide(&mut builder);
+        }
+        Arc::new(builder.build(app))
     }
 
     pub fn entity_jobs(&self, me: Identity) -> Vec<CronResult> {

@@ -1,11 +1,11 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT modules_seeded_at IS NOT NULL AS \"seeded!\"\n               FROM guild_presence\n               WHERE guild_id = $1 AND application_id = $2",
+  "query": "SELECT serving_application($1, $2) IS NOT DISTINCT FROM $3 AS \"serves!\"",
   "describe": {
     "columns": [
       {
         "ordinal": 0,
-        "name": "seeded!",
+        "name": "serves!",
         "type_info": "Bool",
         "origin": "Expression"
       }
@@ -13,6 +13,7 @@
     "parameters": {
       "Left": [
         "Int8",
+        "Text",
         "Int8"
       ]
     },
@@ -20,5 +21,5 @@
       null
     ]
   },
-  "hash": "eb19a1caafce4464db82e637030192eac2c7244db4921331c10fc94e53095921"
+  "hash": "47b75db8be33a91c6f06ed5c67efc60e01b73f668c61ad77d513db4eed275df3"
 }

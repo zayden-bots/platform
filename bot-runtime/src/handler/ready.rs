@@ -69,6 +69,7 @@ impl Handler {
         self.modules.start(&StartCtx {
             ctx,
             app: Arc::clone(&self.app),
+            caps: Arc::clone(&self.caps),
             ready,
             me: self.me,
         });
@@ -83,7 +84,7 @@ impl Handler {
             Arc::clone(&ctx.http),
             Arc::clone(&self.app),
             Arc::clone(&self.registry),
-            self.me.application_id,
+            self.me,
         );
         serving_guard::spawn_listener(
             Arc::clone(&ctx.http),
@@ -94,6 +95,7 @@ impl Handler {
         tasks::spawn_task_runner(
             ctx.clone(),
             Arc::clone(&self.app),
+            Arc::clone(&self.caps),
             Arc::clone(&self.modules),
             self.me,
         );

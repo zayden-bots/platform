@@ -7,6 +7,7 @@ use sqlx::PgPool;
 use sqlx::postgres::PgListener;
 use tokio::sync::broadcast;
 use tokio::time::{sleep, timeout};
+use zayden_app::applications::Slot;
 use zayden_app::events::listener::EventListener;
 use zayden_app::events::{AppEvent, Channel, DeadlockAppEvent};
 
@@ -102,20 +103,22 @@ async fn next_event(rx: &mut broadcast::Receiver<AppEvent>) -> Option<AppEvent> 
 }
 
 #[test]
-fn a_modules_change_carries_guild_and_application() {
+fn a_modules_change_carries_guild_and_slot() {
     assert!(matches!(
-        Channel::ModulesChanged.decode("7:9"),
-        Some(AppEvent::ModulesChanged { guild_id: 7, application_id: 9 })
+        Channel::ModulesChanged.decode("7:zayden"),
+        Some(AppEvent::ModulesChanged { guild_id: 7, slot: Slot::Zayden })
+    ));
+    assert!(matches!(
+        Channel::ModulesChanged.decode("8:maria"),
+        Some(AppEvent::ModulesChanged { guild_id: 8, slot: Slot::Maria })
     ));
 }
 
 #[test]
-fn a_bare_guild_id_is_not_a_modules_change() {
+fn a_modules_change_without_a_known_slot_is_dropped() {
     assert!(Channel::ModulesChanged.decode("7").is_none());
-    assert!(matches!(
-        Channel::ModulesChanged.decode("8:9"),
-        Some(AppEvent::ModulesChanged { guild_id: 8, application_id: 9 })
-    ));
+    assert!(Channel::ModulesChanged.decode("7:9").is_none());
+    assert!(Channel::ModulesChanged.decode("x:zayden").is_none());
 }
 
 #[test]

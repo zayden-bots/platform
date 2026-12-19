@@ -66,10 +66,10 @@ impl Channel {
         let event = match self {
             Self::ConfigChanged => AppEvent::ConfigChanged(payload.parse().ok()?),
             Self::ModulesChanged => {
-                let (guild_id, application_id) = payload.split_once(':')?;
+                let (guild_id, slot) = payload.split_once(':')?;
                 AppEvent::ModulesChanged {
                     guild_id: guild_id.parse().ok()?,
-                    application_id: application_id.parse().ok()?,
+                    slot: slot.parse().ok()?,
                 }
             },
             Self::EntitlementChanged => AppEvent::EntitlementChanged(

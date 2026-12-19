@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO guild_slot_modules (guild_id, slot, module, enabled)\n             VALUES ($1, $2, $3, $4)\n             ON CONFLICT (guild_id, slot, module)\n             DO UPDATE SET enabled = EXCLUDED.enabled",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Text",
+        "Text",
+        "Bool"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "501c2e708b0d352c67873ac405e5da83d2593de594d10a77bf2e7d259a8c0dde"
+}

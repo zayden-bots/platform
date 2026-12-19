@@ -16,7 +16,7 @@ use tracing::{debug, error, trace, warn};
 use zayden_app::state::AppState;
 use zayden_core::ctx::EventCtx;
 use zayden_core::module::Screen;
-use zayden_core::{Identity, RuntimeState};
+use zayden_core::{Capabilities, Identity, RuntimeState};
 
 mod entitlement;
 mod guild_create;
@@ -34,6 +34,7 @@ pub struct Handler {
     pub modules: Arc<ModuleSet>,
     pub bot_state: Arc<RwLock<RuntimeState>>,
     pub registry: Arc<CommandRegistry>,
+    pub caps: Arc<Capabilities>,
     pub cron_started: OnceLock<()>,
     pub(crate) delivery: OnceLock<DeliveryHandle>,
     pub me: Identity,
@@ -143,7 +144,12 @@ impl EventHandler for Handler {
 
         let pool = self.app.db.clone();
 
-        let cx = EventCtx { ctx, app: Arc::clone(&self.app), me: self.me };
+        let cx = EventCtx {
+            ctx,
+            app: Arc::clone(&self.app),
+            caps: Arc::clone(&self.caps),
+            me: self.me,
+        };
 
         if let FullEvent::Message { new_message, .. } = ev
             && !new_message.author.bot()
@@ -195,9 +201,17 @@ impl EventHandler for Handler {
             },
             FullEvent::InteractionCreate { interaction, .. } => {
                 let app = Arc::clone(&self.app);
+                let caps = Arc::clone(&self.caps);
                 let registry = Arc::clone(&self.registry);
-                Self::interaction_create(ctx, interaction, app, registry, self.me)
-                    .await
+                Self::interaction_create(
+                    ctx,
+                    interaction,
+                    app,
+                    caps,
+                    registry,
+                    self.me,
+                )
+                .await
             },
 
             FullEvent::EntitlementCreate { entitlement, .. } => {

@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT module, enabled FROM guild_app_modules\n             WHERE guild_id = $1 AND application_id = $2",
+  "query": "SELECT module, enabled FROM guild_slot_modules\n             WHERE guild_id = $1 AND slot = $2",
   "describe": {
     "columns": [
       {
@@ -9,7 +9,7 @@
         "type_info": "Text",
         "origin": {
           "Table": {
-            "table": "guild_app_modules",
+            "table": "guild_slot_modules",
             "name": "module"
           }
         }
@@ -20,7 +20,7 @@
         "type_info": "Bool",
         "origin": {
           "Table": {
-            "table": "guild_app_modules",
+            "table": "guild_slot_modules",
             "name": "enabled"
           }
         }
@@ -29,7 +29,7 @@
     "parameters": {
       "Left": [
         "Int8",
-        "Int8"
+        "Text"
       ]
     },
     "nullable": [
@@ -37,5 +37,5 @@
       false
     ]
   },
-  "hash": "59a75d5b594d1ad6729cd8b4020164a0dbc911e4d3082cc76d01c37ddb830cbf"
+  "hash": "e76348f98c3665bdd5d988600169f9313e6fdfc47dd04e0ae018325b5477eba8"
 }

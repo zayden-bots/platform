@@ -1,0 +1,25 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT EXISTS (\n               SELECT 1 FROM guild_presence p\n               JOIN applications a ON a.application_id = p.application_id\n               WHERE p.guild_id = $1 AND a.slot = $2\n                 AND p.application_id <> $3 AND p.left_at IS NULL\n           ) AS \"present!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "present!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Text",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "ae4a9aa4da2e1c725fa9b2ef6e440d6a82a58a62ee9303898a27dcb73b5fcafc"
+}

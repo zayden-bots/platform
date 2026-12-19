@@ -32,7 +32,7 @@ use zayden_core::module::{
 };
 pub use zayden_core::registry::RegistryBuilder;
 use zayden_core::scope::CommandScope;
-use zayden_core::{CooldownSubject, Cooldowns, DispatchMap, Identity};
+use zayden_core::{Capabilities, CooldownSubject, Cooldowns, DispatchMap, Identity};
 
 const MODULE_OFF: &str = "This module is turned off for this server.";
 
@@ -98,6 +98,7 @@ impl CommandRegistry {
         ctx: &Context,
         interaction: &CommandInteraction,
         app: Arc<AppState>,
+        caps: Arc<Capabilities>,
         me: Identity,
     ) -> Option<Result<(), HandlerError>> {
         let cmd = Arc::clone(self.commands.get(interaction.data.name.as_str())?);
@@ -187,7 +188,7 @@ impl CommandRegistry {
             }
         }
 
-        let cx = InvocationCtx { ctx, interaction, app, me };
+        let cx = InvocationCtx { ctx, interaction, app, caps, me };
         let result = cmd.run(&cx).instrument(span.clone()).await;
         if result.is_err()
             && cooldown.is_some_and(|cooldown| cooldown.release_on_error)
@@ -204,6 +205,7 @@ impl CommandRegistry {
         ctx: &Context,
         interaction: &ComponentInteraction,
         app: Arc<AppState>,
+        caps: Arc<Capabilities>,
         me: Identity,
     ) -> Option<Result<(), HandlerError>> {
         let comp = Arc::clone(self.components.lookup(&interaction.data.custom_id)?);
@@ -265,7 +267,7 @@ impl CommandRegistry {
             }
         }
 
-        let cx = ComponentCtx { ctx, interaction, app, me };
+        let cx = ComponentCtx { ctx, interaction, app, caps, me };
         let result = comp.run(&cx).instrument(span.clone()).await;
         span.record("outcome", outcome(&result));
         Some(result)
@@ -276,6 +278,7 @@ impl CommandRegistry {
         ctx: &Context,
         interaction: &ModalInteraction,
         app: Arc<AppState>,
+        caps: Arc<Capabilities>,
         me: Identity,
     ) -> Option<Result<(), HandlerError>> {
         let modal = Arc::clone(self.modals.lookup(&interaction.data.custom_id)?);
@@ -312,7 +315,7 @@ impl CommandRegistry {
             }
         }
 
-        let cx = ModalCtx { ctx, interaction, app, me };
+        let cx = ModalCtx { ctx, interaction, app, caps, me };
         let result = modal.run(&cx).instrument(span.clone()).await;
         span.record("outcome", outcome(&result));
         Some(result)
@@ -323,11 +326,12 @@ impl CommandRegistry {
         ctx: &Context,
         interaction: &CommandInteraction,
         app: Arc<AppState>,
+        caps: Arc<Capabilities>,
         me: Identity,
     ) -> Option<Result<(), HandlerError>> {
         let auto =
             Arc::clone(self.autocompletes.get(interaction.data.name.as_str())?);
-        let cx = AutocompleteCtx { ctx, interaction, app, me };
+        let cx = AutocompleteCtx { ctx, interaction, app, caps, me };
         Some(auto.run(&cx).await)
     }
 }
@@ -338,11 +342,7 @@ async fn module_disabled(
     guild_id: GuildId,
     module: &str,
 ) -> bool {
-    match app
-        .modules
-        .states(guild_id.get().cast_signed(), me.application_i64())
-        .await
-    {
+    match app.modules.states(guild_id.get().cast_signed(), me.slot).await {
         Ok(states) => states.get(module) == Some(&false),
         Err(e) => {
             warn!(?e, %guild_id, module, "failed to read module state; allowing command");

@@ -4,7 +4,6 @@ use std::time::Duration;
 
 use jiff::Timestamp;
 use serenity::all::{
-    ApplicationId,
     CommandId,
     CommandPermissionType,
     CreateCommand,
@@ -20,7 +19,7 @@ use zayden_app::events::AppEvent;
 use zayden_app::guilds::{GuildPresence, JoinKind};
 use zayden_app::modules::ModuleStates;
 use zayden_app::state::AppState;
-use zayden_core::is_transient;
+use zayden_core::{Identity, as_i64, is_transient};
 
 use crate::{CommandRegistry, Result};
 
@@ -34,18 +33,27 @@ pub async fn seed(
     guild: &Guild,
     joined_at: Timestamp,
     join: JoinKind,
-    application_id: ApplicationId,
+    me: Identity,
 ) -> Result<Arc<ModuleStates>> {
-    let guild_id = guild.id.get().cast_signed();
-    let app_id = application_id.get().cast_signed();
+    let guild_id = as_i64(guild.id.get());
 
-    let imported = if app.modules.needs_import(guild_id, app_id).await? {
+    let imported = if app.modules.needs_import(guild_id, me.slot).await?
+        && serves(app, me, guild_id).await?
+    {
         imported_disabled(http, registry, guild.id).await?
     } else {
         HashSet::new()
     };
 
-    Ok(app.modules.seed(guild_id, app_id, joined_at, join, &imported).await?)
+    Ok(app
+        .modules
+        .seed(guild_id, me.application_i64(), me.slot, joined_at, join, &imported)
+        .await?)
+}
+
+async fn serves(app: &AppState, me: Identity, guild_id: i64) -> sqlx::Result<bool> {
+    let serving = app.serving.fetch(guild_id, me.slot).await?;
+    Ok(serving.is_some_and(|bot| bot.application_id == me.application_id.get()))
 }
 
 async fn imported_disabled(
@@ -137,13 +145,13 @@ async fn resync(
     http: &Http,
     app: &AppState,
     registry: &CommandRegistry,
-    application_id: ApplicationId,
+    me: Identity,
     guild_id: GuildId,
 ) -> Result<()> {
     let present = GuildPresence::is_present(
         &app.db,
-        guild_id.get().cast_signed(),
-        application_id.get().cast_signed(),
+        as_i64(guild_id.get()),
+        me.application_i64(),
     )
     .await?;
 
@@ -151,10 +159,7 @@ async fn resync(
         return Ok(());
     }
 
-    let states = app
-        .modules
-        .refresh(guild_id.get().cast_signed(), application_id.get().cast_signed())
-        .await?;
+    let states = app.modules.refresh(as_i64(guild_id.get()), me.slot).await?;
     sync_commands(http, registry, guild_id, &states).await?;
     Ok(())
 }
@@ -163,25 +168,21 @@ async fn resync_all(
     http: &Http,
     app: &AppState,
     registry: &CommandRegistry,
-    application_id: ApplicationId,
+    me: Identity,
 ) {
-    let guilds = match GuildPresence::present_guilds(
-        &app.db,
-        application_id.get().cast_signed(),
-    )
-    .await
-    {
-        Ok(guilds) => guilds,
-        Err(e) => {
-            error!(error = ?e, "failed to list guilds for a command resync");
-            return;
-        },
-    };
+    let guilds =
+        match GuildPresence::present_guilds(&app.db, me.application_i64()).await {
+            Ok(guilds) => guilds,
+            Err(e) => {
+                error!(error = ?e, "failed to list guilds for a command resync");
+                return;
+            },
+        };
 
     for guild_id in guilds {
         let guild_id = GuildId::new(guild_id.cast_unsigned());
 
-        if let Err(e) = resync(http, app, registry, application_id, guild_id).await {
+        if let Err(e) = resync(http, app, registry, me, guild_id).await {
             error!(error = ?e, %guild_id, "failed to re-register commands on resync");
         }
     }
@@ -191,26 +192,22 @@ pub fn spawn_listener(
     http: Arc<Http>,
     app: Arc<AppState>,
     registry: Arc<CommandRegistry>,
-    application_id: ApplicationId,
+    me: Identity,
 ) {
     tokio::spawn(async move {
         let mut rx = app.subscribe();
 
         loop {
             match rx.recv().await {
-                Ok(AppEvent::ModulesChanged {
-                    guild_id,
-                    application_id: target,
-                }) => {
-                    if guild_id == 0 || target != application_id.get() {
+                Ok(AppEvent::ModulesChanged { guild_id, slot }) => {
+                    if guild_id == 0 || slot != me.slot {
                         continue;
                     }
 
                     let guild_id = GuildId::new(guild_id);
 
                     if let Err(e) =
-                        resync(&http, &app, &registry, application_id, guild_id)
-                            .await
+                        resync(&http, &app, &registry, me, guild_id).await
                     {
                         error!(
                             error = ?e,
@@ -220,7 +217,7 @@ pub fn spawn_listener(
                     }
                 },
                 Ok(AppEvent::Resync) => {
-                    resync_all(&http, &app, &registry, application_id).await;
+                    resync_all(&http, &app, &registry, me).await;
                 },
                 Ok(
                     AppEvent::ConfigChanged(_)

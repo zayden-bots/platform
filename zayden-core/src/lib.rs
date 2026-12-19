@@ -134,6 +134,9 @@ pub use timestamp::{after_now, jiff_to_serenity, serenity_to_jiff};
 pub mod timezone;
 pub use timezone::{UserTimezone, locale_to_timezone};
 
+pub mod capability;
+pub use capability::{Capabilities, CapabilityBuilder, Scope};
+
 pub mod ctx;
 pub use ctx::{
     AutocompleteCtx,

@@ -1,9 +1,19 @@
 use std::borrow::Cow;
 use std::collections::{BTreeMap, HashSet};
+use std::error::Error;
 
 use jiff::{SignedDuration, Timestamp};
+use secrecy::SecretString;
 use sqlx::PgPool;
+use sqlx::postgres::PgListener;
 use zayden_app::AppError;
+use zayden_app::applications::{
+    ApplicationStore,
+    Keyring,
+    NewApplication,
+    NewCustomApplication,
+    Slot,
+};
 use zayden_app::guilds::{GuildPresence, JoinKind};
 use zayden_app::modules::{
     Backing,
@@ -14,12 +24,21 @@ use zayden_app::modules::{
     validate,
 };
 
+type TestResult = Result<(), Box<dyn Error>>;
+
+const KEY: &str = "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=";
 const GUILD: i64 = 1_234_567_890;
-const APP: i64 = 100;
-const OTHER: i64 = 200;
+const ZAYDEN: i64 = 100;
+const LLAMA: i64 = 200;
+const MARIA: i64 = 400;
+const ADMIN: i64 = 1;
 
 const fn joined() -> Timestamp {
     Timestamp::constant(1_750_000_000, 0)
+}
+
+fn rejoined() -> Timestamp {
+    joined() + SignedDuration::from_hours(24)
 }
 
 const fn module(introduced: Option<Timestamp>) -> ModuleDef {
@@ -38,6 +57,70 @@ fn tagged_catalogue() -> BTreeMap<&'static str, Vec<Cow<'static, str>>> {
 
 fn full_catalogue() -> Vec<&'static str> {
     MODULES.iter().map(|m| m.id).collect()
+}
+
+fn none() -> HashSet<&'static str> {
+    HashSet::new()
+}
+
+async fn register_default(pool: &PgPool, slot: Slot, id: i64) -> TestResult {
+    let app = NewApplication {
+        application_id: id,
+        slot,
+        bot_user_id: id,
+        name: slot.name(),
+        avatar: None,
+    };
+    ApplicationStore::register_default(pool, &app).await?;
+    Ok(())
+}
+
+async fn register_llama(pool: &PgPool) -> TestResult {
+    let keys = Keyring::parse(&format!("1:{KEY}"), "1")?;
+    let sealed = keys.seal(LLAMA, &SecretString::from("t".to_owned()))?;
+    let app = NewCustomApplication {
+        app: NewApplication {
+            application_id: LLAMA,
+            slot: Slot::Zayden,
+            bot_user_id: LLAMA,
+            name: "LlamaBot",
+            avatar: None,
+        },
+        public_key: "public",
+        registered_by: ADMIN,
+    };
+    ApplicationStore::upsert_custom(pool, &app, &sealed).await?;
+    Ok(())
+}
+
+/// Registers Zayden and Llama in the Zayden slot; Llama is not attached.
+async fn zayden_and_llama(pool: &PgPool) -> TestResult {
+    register_default(pool, Slot::Zayden, ZAYDEN).await?;
+    register_llama(pool).await
+}
+
+async fn llama_serves(pool: &PgPool) -> TestResult {
+    ApplicationStore::attach(pool, GUILD, LLAMA, ADMIN).await?;
+    sqlx::query!(
+        "INSERT INTO entitlements
+             (provider, external_id, scope_type, scope_id, tier)
+         VALUES ('test', 'guild:ultra', 'guild', $1, 'ultra')",
+        GUILD,
+    )
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+async fn seeded_at(pool: &PgPool, slot: Slot) -> sqlx::Result<Option<i64>> {
+    sqlx::query_scalar!(
+        r#"SELECT extract(epoch FROM seeded_at)::bigint AS "epoch!"
+           FROM guild_slot_seeds WHERE guild_id = $1 AND slot = $2"#,
+        GUILD,
+        slot.as_str()
+    )
+    .fetch_optional(pool)
+    .await
 }
 
 #[test]
@@ -112,25 +195,52 @@ fn a_bot_linking_a_subset_validates() {
 }
 
 #[sqlx::test(migrator = "schema::MIGRATOR")]
-async fn first_seed_applies_module_defaults(pool: PgPool) -> sqlx::Result<()> {
-    GuildPresence::joined(&pool, GUILD, APP, joined()).await?;
-    let states = ModuleStore::new(pool)
-        .seed(GUILD, APP, joined(), JoinKind::First, &HashSet::new())
+async fn first_seed_applies_module_defaults(pool: PgPool) -> TestResult {
+    register_default(&pool, Slot::Zayden, ZAYDEN).await?;
+    GuildPresence::joined(&pool, GUILD, ZAYDEN, joined()).await?;
+    let states = ModuleStore::new(pool.clone())
+        .seed(GUILD, ZAYDEN, Slot::Zayden, joined(), JoinKind::First, &none())
         .await?;
 
     assert_eq!(states.len(), command_modules().count());
     for m in command_modules() {
         assert_eq!(states.get(m.id), Some(&m.default_enabled(joined())), "{}", m.id);
     }
+    assert_eq!(seeded_at(&pool, Slot::Zayden).await?, Some(joined().as_second()));
 
     Ok(())
 }
 
 #[sqlx::test(migrator = "schema::MIGRATOR")]
-async fn first_seed_applies_imported_overrides(pool: PgPool) -> sqlx::Result<()> {
-    GuildPresence::joined(&pool, GUILD, APP, joined()).await?;
+async fn a_module_introduced_after_the_join_seeds_disabled(
+    pool: PgPool,
+) -> TestResult {
+    register_default(&pool, Slot::Zayden, ZAYDEN).await?;
+    GuildPresence::joined(&pool, GUILD, ZAYDEN, joined()).await?;
     let states = ModuleStore::new(pool)
-        .seed(GUILD, APP, joined(), JoinKind::First, &HashSet::from(["music"]))
+        .seed(GUILD, ZAYDEN, Slot::Zayden, joined(), JoinKind::First, &none())
+        .await?;
+
+    assert_eq!(states.get("deadlock"), Some(&false));
+    assert_eq!(states.get("party"), Some(&false));
+    assert_eq!(states.get("music"), Some(&true));
+
+    Ok(())
+}
+
+#[sqlx::test(migrator = "schema::MIGRATOR")]
+async fn the_serving_first_seeder_imports_overrides(pool: PgPool) -> TestResult {
+    register_default(&pool, Slot::Zayden, ZAYDEN).await?;
+    GuildPresence::joined(&pool, GUILD, ZAYDEN, joined()).await?;
+    let states = ModuleStore::new(pool)
+        .seed(
+            GUILD,
+            ZAYDEN,
+            Slot::Zayden,
+            joined(),
+            JoinKind::First,
+            &HashSet::from(["music"]),
+        )
         .await?;
 
     assert_eq!(states.get("music"), Some(&false));
@@ -140,165 +250,260 @@ async fn first_seed_applies_imported_overrides(pool: PgPool) -> sqlx::Result<()>
 }
 
 #[sqlx::test(migrator = "schema::MIGRATOR")]
-async fn guild_needs_import_until_seeded(pool: PgPool) -> sqlx::Result<()> {
-    GuildPresence::joined(&pool, GUILD, APP, joined()).await?;
+async fn a_non_serving_first_seeder_does_not_import(pool: PgPool) -> TestResult {
+    zayden_and_llama(&pool).await?;
+    llama_serves(&pool).await?;
+    for app in [LLAMA, ZAYDEN] {
+        GuildPresence::joined(&pool, GUILD, app, joined()).await?;
+    }
     let store = ModuleStore::new(pool);
 
-    assert!(store.needs_import(GUILD, APP).await?);
-    store.seed(GUILD, APP, joined(), JoinKind::First, &HashSet::new()).await?;
-    assert!(!store.needs_import(GUILD, APP).await?);
+    let states = store
+        .seed(
+            GUILD,
+            ZAYDEN,
+            Slot::Zayden,
+            joined(),
+            JoinKind::First,
+            &HashSet::from(["music"]),
+        )
+        .await?;
+
+    assert_eq!(states.get("music"), Some(&true));
+    assert!(!store.needs_import(GUILD, Slot::Zayden).await?);
 
     Ok(())
 }
 
 #[sqlx::test(migrator = "schema::MIGRATOR")]
-async fn reseed_keeps_toggles(pool: PgPool) -> sqlx::Result<()> {
-    GuildPresence::joined(&pool, GUILD, APP, joined()).await?;
+async fn slot_needs_import_until_seeded(pool: PgPool) -> TestResult {
+    register_default(&pool, Slot::Zayden, ZAYDEN).await?;
+    GuildPresence::joined(&pool, GUILD, ZAYDEN, joined()).await?;
     let store = ModuleStore::new(pool);
 
-    store.seed(GUILD, APP, joined(), JoinKind::First, &HashSet::new()).await?;
-    store.set(GUILD, APP, "music", false).await?;
+    assert!(store.needs_import(GUILD, Slot::Zayden).await?);
+    store
+        .seed(GUILD, ZAYDEN, Slot::Zayden, joined(), JoinKind::First, &none())
+        .await?;
+    assert!(!store.needs_import(GUILD, Slot::Zayden).await?);
+    assert!(store.needs_import(GUILD, Slot::Maria).await?);
+
+    Ok(())
+}
+
+#[sqlx::test(migrator = "schema::MIGRATOR")]
+async fn a_custom_bot_in_a_seeded_slot_inherits(pool: PgPool) -> TestResult {
+    zayden_and_llama(&pool).await?;
+    GuildPresence::joined(&pool, GUILD, ZAYDEN, joined()).await?;
+    let store = ModuleStore::new(pool.clone());
+    store
+        .seed(GUILD, ZAYDEN, Slot::Zayden, joined(), JoinKind::First, &none())
+        .await?;
+    store.set(GUILD, Slot::Zayden, "music", false).await?;
+
+    llama_serves(&pool).await?;
+    let kind = GuildPresence::joined(&pool, GUILD, LLAMA, rejoined()).await?;
+    assert_eq!(kind, JoinKind::First);
     let states = store
-        .seed(GUILD, APP, joined(), JoinKind::Reconnect, &HashSet::new())
+        .seed(
+            GUILD,
+            LLAMA,
+            Slot::Zayden,
+            rejoined(),
+            kind,
+            &HashSet::from(["gambling"]),
+        )
         .await?;
 
     assert_eq!(states.get("music"), Some(&false));
+    assert_eq!(states.get("gambling"), Some(&true));
+    assert_eq!(seeded_at(&pool, Slot::Zayden).await?, Some(joined().as_second()));
 
     Ok(())
 }
 
 #[sqlx::test(migrator = "schema::MIGRATOR")]
-async fn reseed_ignores_imported_overrides(pool: PgPool) -> sqlx::Result<()> {
-    GuildPresence::joined(&pool, GUILD, APP, joined()).await?;
+async fn reseed_keeps_toggles_and_ignores_imports(pool: PgPool) -> TestResult {
+    register_default(&pool, Slot::Zayden, ZAYDEN).await?;
+    GuildPresence::joined(&pool, GUILD, ZAYDEN, joined()).await?;
     let store = ModuleStore::new(pool);
 
-    store.seed(GUILD, APP, joined(), JoinKind::First, &HashSet::new()).await?;
+    store
+        .seed(GUILD, ZAYDEN, Slot::Zayden, joined(), JoinKind::First, &none())
+        .await?;
+    store.set(GUILD, Slot::Zayden, "music", false).await?;
     let states = store
-        .seed(GUILD, APP, joined(), JoinKind::Reconnect, &HashSet::from(["music"]))
+        .seed(
+            GUILD,
+            ZAYDEN,
+            Slot::Zayden,
+            rejoined(),
+            JoinKind::Reconnect,
+            &HashSet::from(["gambling"]),
+        )
         .await?;
 
-    assert_eq!(states.get("music"), Some(&true));
-
-    Ok(())
-}
-
-#[sqlx::test(migrator = "schema::MIGRATOR")]
-async fn reinvite_resets_toggles(pool: PgPool) -> sqlx::Result<()> {
-    GuildPresence::joined(&pool, GUILD, APP, joined()).await?;
-    let store = ModuleStore::new(pool.clone());
-
-    store.seed(GUILD, APP, joined(), JoinKind::First, &HashSet::new()).await?;
-    store.set(GUILD, APP, "music", false).await?;
-    let rejoined = joined() + SignedDuration::from_hours(24);
-    GuildPresence::left(&pool, GUILD, APP).await?;
-    let kind = GuildPresence::joined(&pool, GUILD, APP, rejoined).await?;
-    assert_eq!(kind, JoinKind::Rejoin);
-    let states =
-        store.seed(GUILD, APP, rejoined, kind, &HashSet::from(["gambling"])).await?;
-
-    assert_eq!(states.get("music"), Some(&true));
+    assert_eq!(states.get("music"), Some(&false));
     assert_eq!(states.get("gambling"), Some(&true));
 
     Ok(())
 }
 
 #[sqlx::test(migrator = "schema::MIGRATOR")]
-async fn set_is_visible_through_the_cache(pool: PgPool) -> sqlx::Result<()> {
-    GuildPresence::joined(&pool, GUILD, APP, joined()).await?;
-    let store = ModuleStore::new(pool);
+async fn a_rejoin_with_no_other_slot_app_present_resets(pool: PgPool) -> TestResult {
+    zayden_and_llama(&pool).await?;
+    GuildPresence::joined(&pool, GUILD, ZAYDEN, joined()).await?;
+    GuildPresence::joined(&pool, GUILD, LLAMA, joined()).await?;
+    let store = ModuleStore::new(pool.clone());
+    for app in [ZAYDEN, LLAMA] {
+        store
+            .seed(GUILD, app, Slot::Zayden, joined(), JoinKind::First, &none())
+            .await?;
+    }
+    store.set(GUILD, Slot::Zayden, "music", false).await?;
+    GuildPresence::left(&pool, GUILD, LLAMA).await?;
+    GuildPresence::left(&pool, GUILD, ZAYDEN).await?;
 
-    store.seed(GUILD, APP, joined(), JoinKind::First, &HashSet::new()).await?;
-    store.set(GUILD, APP, "music", false).await?;
-    assert_eq!(store.states(GUILD, APP).await?.get("music"), Some(&false));
+    let kind = GuildPresence::joined(&pool, GUILD, ZAYDEN, rejoined()).await?;
+    assert_eq!(kind, JoinKind::Rejoin);
+    let states = store
+        .seed(
+            GUILD,
+            ZAYDEN,
+            Slot::Zayden,
+            rejoined(),
+            kind,
+            &HashSet::from(["gambling"]),
+        )
+        .await?;
 
-    store.set(GUILD, APP, "music", true).await?;
-    assert_eq!(store.states(GUILD, APP).await?.get("music"), Some(&true));
+    assert_eq!(states.get("music"), Some(&true));
+    assert_eq!(states.get("gambling"), Some(&true));
+    assert_eq!(seeded_at(&pool, Slot::Zayden).await?, Some(rejoined().as_second()));
 
     Ok(())
 }
 
 #[sqlx::test(migrator = "schema::MIGRATOR")]
-async fn two_applications_in_one_guild_keep_separate_switches(
+async fn a_rejoin_while_another_slot_app_is_present_keeps_toggles(
     pool: PgPool,
-) -> sqlx::Result<()> {
-    for app in [APP, OTHER] {
+) -> TestResult {
+    zayden_and_llama(&pool).await?;
+    GuildPresence::joined(&pool, GUILD, ZAYDEN, joined()).await?;
+    GuildPresence::joined(&pool, GUILD, LLAMA, joined()).await?;
+    let store = ModuleStore::new(pool.clone());
+    for app in [ZAYDEN, LLAMA] {
+        store
+            .seed(GUILD, app, Slot::Zayden, joined(), JoinKind::First, &none())
+            .await?;
+    }
+    store.set(GUILD, Slot::Zayden, "music", false).await?;
+    GuildPresence::left(&pool, GUILD, LLAMA).await?;
+
+    let kind = GuildPresence::joined(&pool, GUILD, LLAMA, rejoined()).await?;
+    assert_eq!(kind, JoinKind::Rejoin);
+    let states =
+        store.seed(GUILD, LLAMA, Slot::Zayden, rejoined(), kind, &none()).await?;
+
+    assert_eq!(states.get("music"), Some(&false));
+    assert_eq!(seeded_at(&pool, Slot::Zayden).await?, Some(joined().as_second()));
+
+    Ok(())
+}
+
+#[sqlx::test(migrator = "schema::MIGRATOR")]
+async fn a_rejoin_leaves_the_other_slot_alone(pool: PgPool) -> TestResult {
+    register_default(&pool, Slot::Zayden, ZAYDEN).await?;
+    register_default(&pool, Slot::Maria, MARIA).await?;
+    let store = ModuleStore::new(pool.clone());
+    for (app, slot) in [(ZAYDEN, Slot::Zayden), (MARIA, Slot::Maria)] {
         GuildPresence::joined(&pool, GUILD, app, joined()).await?;
+        store.seed(GUILD, app, slot, joined(), JoinKind::First, &none()).await?;
+        store.set(GUILD, slot, "music", false).await?;
     }
-    let store = ModuleStore::new(pool);
 
-    for app in [APP, OTHER] {
-        store.seed(GUILD, app, joined(), JoinKind::First, &HashSet::new()).await?;
-    }
-    store.set(GUILD, APP, "music", false).await?;
+    GuildPresence::left(&pool, GUILD, ZAYDEN).await?;
+    let kind = GuildPresence::joined(&pool, GUILD, ZAYDEN, rejoined()).await?;
+    let states =
+        store.seed(GUILD, ZAYDEN, Slot::Zayden, rejoined(), kind, &none()).await?;
 
-    assert_eq!(store.states(GUILD, APP).await?.get("music"), Some(&false));
-    assert_eq!(store.states(GUILD, OTHER).await?.get("music"), Some(&true));
+    assert_eq!(states.get("music"), Some(&true));
+    assert_eq!(store.refresh(GUILD, Slot::Maria).await?.get("music"), Some(&false));
 
     Ok(())
 }
 
 #[sqlx::test(migrator = "schema::MIGRATOR")]
-async fn set_for_one_application_leaves_the_other_alone(
-    pool: PgPool,
-) -> sqlx::Result<()> {
-    for app in [APP, OTHER] {
-        GuildPresence::joined(&pool, GUILD, app, joined()).await?;
-    }
+async fn set_is_visible_through_the_cache(pool: PgPool) -> TestResult {
+    register_default(&pool, Slot::Zayden, ZAYDEN).await?;
+    GuildPresence::joined(&pool, GUILD, ZAYDEN, joined()).await?;
     let store = ModuleStore::new(pool);
-    for app in [APP, OTHER] {
-        store.seed(GUILD, app, joined(), JoinKind::First, &HashSet::new()).await?;
-        store.states(GUILD, app).await?;
-    }
 
-    let before = store.states(GUILD, OTHER).await?;
+    store
+        .seed(GUILD, ZAYDEN, Slot::Zayden, joined(), JoinKind::First, &none())
+        .await?;
+    store.set(GUILD, Slot::Zayden, "music", false).await?;
+    assert_eq!(store.states(GUILD, Slot::Zayden).await?.get("music"), Some(&false));
 
-    store.set(GUILD, APP, "music", false).await?;
-
-    assert_eq!(store.states(GUILD, OTHER).await?, before);
-    assert_eq!(store.refresh(GUILD, OTHER).await?, before);
+    store.set(GUILD, Slot::Zayden, "music", true).await?;
+    assert_eq!(store.states(GUILD, Slot::Zayden).await?.get("music"), Some(&true));
 
     Ok(())
 }
 
 #[sqlx::test(migrator = "schema::MIGRATOR")]
-async fn a_rejoin_resets_only_that_applications_switches(
-    pool: PgPool,
-) -> sqlx::Result<()> {
-    for app in [APP, OTHER] {
+async fn set_for_one_slot_leaves_the_other_alone(pool: PgPool) -> TestResult {
+    let store = ModuleStore::new(pool);
+    store.set(GUILD, Slot::Maria, "music", true).await?;
+    let before = store.states(GUILD, Slot::Maria).await?;
+
+    store.set(GUILD, Slot::Zayden, "music", false).await?;
+
+    assert_eq!(store.states(GUILD, Slot::Maria).await?, before);
+    assert_eq!(store.refresh(GUILD, Slot::Maria).await?, before);
+    assert_eq!(store.states(GUILD, Slot::Zayden).await?.get("music"), Some(&false));
+
+    Ok(())
+}
+
+#[sqlx::test(migrator = "schema::MIGRATOR")]
+async fn set_notifies_guild_and_slot(pool: PgPool) -> TestResult {
+    let mut listener = PgListener::connect_with(&pool).await?;
+    listener.listen("modules_changed").await?;
+
+    ModuleStore::new(pool).set(GUILD, Slot::Maria, "music", false).await?;
+
+    let notification = listener.recv().await?;
+    assert_eq!(notification.payload(), format!("{GUILD}:maria"));
+
+    Ok(())
+}
+
+#[sqlx::test(migrator = "schema::MIGRATOR")]
+async fn two_concurrent_first_seeds_both_succeed(pool: PgPool) -> TestResult {
+    zayden_and_llama(&pool).await?;
+    for app in [ZAYDEN, LLAMA] {
         GuildPresence::joined(&pool, GUILD, app, joined()).await?;
     }
     let store = ModuleStore::new(pool.clone());
-    for app in [APP, OTHER] {
-        store.seed(GUILD, app, joined(), JoinKind::First, &HashSet::new()).await?;
-        store.set(GUILD, app, "music", false).await?;
-    }
+    let imported = none();
 
-    let rejoined = joined() + SignedDuration::from_hours(24);
-    GuildPresence::left(&pool, GUILD, APP).await?;
-    let kind = GuildPresence::joined(&pool, GUILD, APP, rejoined).await?;
-    assert_eq!(kind, JoinKind::Rejoin);
-    let states = store.seed(GUILD, APP, rejoined, kind, &HashSet::new()).await?;
+    let (zayden, llama) = tokio::join!(
+        store.seed(
+            GUILD,
+            ZAYDEN,
+            Slot::Zayden,
+            joined(),
+            JoinKind::First,
+            &imported
+        ),
+        store.seed(GUILD, LLAMA, Slot::Zayden, joined(), JoinKind::First, &imported),
+    );
+    let (zayden, llama) = (zayden?, llama?);
 
-    assert_eq!(states.get("music"), Some(&true));
-    assert_eq!(store.refresh(GUILD, OTHER).await?.get("music"), Some(&false));
-
-    Ok(())
-}
-
-#[sqlx::test(migrator = "schema::MIGRATOR")]
-async fn a_reconnect_with_a_new_join_time_keeps_toggles(
-    pool: PgPool,
-) -> sqlx::Result<()> {
-    GuildPresence::joined(&pool, GUILD, APP, joined()).await?;
-    let store = ModuleStore::new(pool);
-
-    store.seed(GUILD, APP, joined(), JoinKind::First, &HashSet::new()).await?;
-    store.set(GUILD, APP, "music", false).await?;
-    let other = joined() + SignedDuration::from_hours(24);
-    let states =
-        store.seed(GUILD, APP, other, JoinKind::Reconnect, &HashSet::new()).await?;
-
-    assert_eq!(states.get("music"), Some(&false));
+    assert_eq!(zayden.len(), command_modules().count());
+    assert_eq!(zayden, llama);
+    assert_eq!(seeded_at(&pool, Slot::Zayden).await?, Some(joined().as_second()));
 
     Ok(())
 }

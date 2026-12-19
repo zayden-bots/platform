@@ -1,0 +1,24 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT extract(epoch FROM seeded_at)::bigint AS \"epoch!\"\n           FROM guild_slot_seeds WHERE guild_id = $1 AND slot = $2",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "epoch!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Text"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "29290e9bb1c81caa9b1b8bfb44ad392e8cd0d34d8c14372423b96af716129eb7"
+}

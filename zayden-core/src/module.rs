@@ -6,6 +6,7 @@ use zayden_app::entitlement::Tier;
 use zayden_app::tasks::Task;
 
 use crate::Identity;
+use crate::capability::CapabilityBuilder;
 use crate::cooldown::Cooldown;
 use crate::cron::{CronCtx, CronResult, WorkerJobResult};
 use crate::ctx::{
@@ -80,6 +81,8 @@ pub trait Module: Send + Sync + 'static {
     fn events(&self) -> &'static [EventKind] {
         &[]
     }
+
+    fn provide(&self, _caps: &mut CapabilityBuilder) {}
 
     /// Runs before every other message handler, for non-bot authors only.
     /// Returning `Consumed` stops all further handling of the message.

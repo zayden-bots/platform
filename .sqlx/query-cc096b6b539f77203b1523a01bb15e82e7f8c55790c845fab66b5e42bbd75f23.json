@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO entitlements\n             (provider, external_id, scope_type, scope_id, tier)\n         VALUES ('test', 'guild:ultra', 'guild', $1, 'ultra')",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "cc096b6b539f77203b1523a01bb15e82e7f8c55790c845fab66b5e42bbd75f23"
+}

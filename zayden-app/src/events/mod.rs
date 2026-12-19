@@ -6,12 +6,13 @@ pub use channel::Channel;
 pub use deadlock_app::DeadlockAppEvent;
 use serde::{Deserialize, Serialize};
 
+use crate::applications::Slot;
 use crate::entitlement::EntitlementScope;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum AppEvent {
     ConfigChanged(u64),
-    ModulesChanged { guild_id: u64, application_id: u64 },
+    ModulesChanged { guild_id: u64, slot: Slot },
     EntitlementChanged(EntitlementScope),
     PatreonPost(String),
     YoutubeUpload(String),

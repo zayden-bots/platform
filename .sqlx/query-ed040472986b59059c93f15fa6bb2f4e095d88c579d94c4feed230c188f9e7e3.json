@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO guild_slot_modules (guild_id, slot, module, enabled)\n         SELECT $1, $2, module, enabled\n         FROM UNNEST($3::text[], $4::bool[]) AS t (module, enabled)\n         ON CONFLICT (guild_id, slot, module) DO NOTHING",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Text",
+        "TextArray",
+        "BoolArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "ed040472986b59059c93f15fa6bb2f4e095d88c579d94c4feed230c188f9e7e3"
+}

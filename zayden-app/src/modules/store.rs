@@ -5,9 +5,10 @@ use std::time::Duration;
 use jiff::Timestamp;
 use jiff_sqlx::ToSqlx;
 use moka::future::Cache;
-use sqlx::PgPool;
+use sqlx::{PgConnection, PgPool};
 
 use super::command_modules;
+use crate::applications::Slot;
 use crate::events::Channel;
 use crate::guilds::JoinKind;
 use crate::parents::ensure_guild;
@@ -18,7 +19,7 @@ const CACHE_TTL: Duration = Duration::from_secs(60);
 
 pub struct ModuleStore {
     db: PgPool,
-    cache: Cache<(i64, i64), Arc<ModuleStates>>,
+    cache: Cache<(i64, Slot), Arc<ModuleStates>>,
 }
 
 impl ModuleStore {
@@ -32,18 +33,18 @@ impl ModuleStore {
     pub async fn states(
         &self,
         guild_id: i64,
-        application_id: i64,
+        slot: Slot,
     ) -> Result<Arc<ModuleStates>, sqlx::Error> {
-        let key = (guild_id, application_id);
+        let key = (guild_id, slot);
         if let Some(cached) = self.cache.get(&key).await {
             return Ok(cached);
         }
 
         let states = sqlx::query!(
-            "SELECT module, enabled FROM guild_app_modules
-             WHERE guild_id = $1 AND application_id = $2",
+            "SELECT module, enabled FROM guild_slot_modules
+             WHERE guild_id = $1 AND slot = $2",
             guild_id,
-            application_id
+            slot.as_str()
         )
         .fetch_all(&self.db)
         .await?
@@ -59,39 +60,48 @@ impl ModuleStore {
     pub async fn refresh(
         &self,
         guild_id: i64,
-        application_id: i64,
+        slot: Slot,
     ) -> Result<Arc<ModuleStates>, sqlx::Error> {
-        self.cache.invalidate(&(guild_id, application_id)).await;
-        self.states(guild_id, application_id).await
+        self.cache.invalidate(&(guild_id, slot)).await;
+        self.states(guild_id, slot).await
     }
 
     pub async fn needs_import(
         &self,
         guild_id: i64,
-        application_id: i64,
+        slot: Slot,
     ) -> Result<bool, sqlx::Error> {
         let seeded = sqlx::query_scalar!(
-            r#"SELECT modules_seeded_at IS NOT NULL AS "seeded!"
-               FROM guild_presence
-               WHERE guild_id = $1 AND application_id = $2"#,
+            r#"SELECT EXISTS (
+                   SELECT 1 FROM guild_slot_seeds WHERE guild_id = $1 AND slot = $2
+               ) AS "seeded!""#,
             guild_id,
-            application_id
+            slot.as_str()
         )
-        .fetch_optional(&self.db)
+        .fetch_one(&self.db)
         .await?;
 
-        Ok(!seeded.unwrap_or(false))
+        Ok(!seeded)
     }
 
     pub async fn seed(
         &self,
         guild_id: i64,
         application_id: i64,
+        slot: Slot,
         joined_at: Timestamp,
         join: JoinKind,
         imported_disabled: &HashSet<&str>,
     ) -> Result<Arc<ModuleStates>, sqlx::Error> {
         let mut tx = self.db.begin().await?;
+
+        sqlx::query!(
+            "SELECT pg_advisory_xact_lock(hashtextextended('modules:' || $1::bigint::text || ':' || $2::text, 0))",
+            guild_id,
+            slot.as_str()
+        )
+        .execute(&mut *tx)
+        .await?;
 
         ensure_guild(&mut *tx, guild_id).await?;
 
@@ -121,48 +131,59 @@ impl ModuleStore {
         .fetch_optional(&mut *tx)
         .await?;
 
-        let first_seed = matches!(joined, Some(ref row) if row.previous.is_none());
         let rejoined = matches!(joined, Some(ref row) if row.previous.is_some());
 
-        if rejoined {
-            sqlx::query!(
-                "DELETE FROM guild_app_modules
-                 WHERE guild_id = $1 AND application_id = $2",
+        let slot_seeded = sqlx::query_scalar!(
+            r#"SELECT EXISTS (
+                   SELECT 1 FROM guild_slot_seeds WHERE guild_id = $1 AND slot = $2
+               ) AS "seeded!""#,
+            guild_id,
+            slot.as_str()
+        )
+        .fetch_one(&mut *tx)
+        .await?;
+
+        if !slot_seeded {
+            let serves = sqlx::query_scalar!(
+                r#"SELECT serving_application($1, $2) IS NOT DISTINCT FROM $3 AS "serves!""#,
                 guild_id,
+                slot.as_str(),
                 application_id
+            )
+            .fetch_one(&mut *tx)
+            .await?;
+
+            let imported = if serves { imported_disabled } else { &HashSet::new() };
+            insert_defaults(&mut tx, guild_id, slot, joined_at, imported).await?;
+            record_seed(&mut tx, guild_id, slot, joined_at).await?;
+        } else if rejoined
+            && !other_present(&mut tx, guild_id, application_id, slot).await?
+        {
+            sqlx::query!(
+                "DELETE FROM guild_slot_modules WHERE guild_id = $1 AND slot = $2",
+                guild_id,
+                slot.as_str()
             )
             .execute(&mut *tx)
             .await?;
+
+            insert_defaults(&mut tx, guild_id, slot, joined_at, &HashSet::new())
+                .await?;
+            record_seed(&mut tx, guild_id, slot, joined_at).await?;
+        } else {
+            insert_defaults(&mut tx, guild_id, slot, joined_at, &HashSet::new())
+                .await?;
         }
-
-        let (modules, enabled): (Vec<String>, Vec<bool>) = command_modules()
-            .map(|m| {
-                let imported_off = first_seed && imported_disabled.contains(m.id);
-                (m.id.to_owned(), m.default_enabled(joined_at) && !imported_off)
-            })
-            .unzip();
-
-        sqlx::query!(
-            "INSERT INTO guild_app_modules (guild_id, application_id, module, enabled)
-             SELECT $1, $2, module, enabled FROM UNNEST($3::text[], $4::bool[]) AS t (module, enabled)
-             ON CONFLICT (guild_id, application_id, module) DO NOTHING",
-            guild_id,
-            application_id,
-            &modules,
-            &enabled,
-        )
-        .execute(&mut *tx)
-        .await?;
 
         tx.commit().await?;
 
-        self.refresh(guild_id, application_id).await
+        self.refresh(guild_id, slot).await
     }
 
     pub async fn set(
         &self,
         guild_id: i64,
-        application_id: i64,
+        slot: Slot,
         module: &str,
         enabled: bool,
     ) -> Result<(), sqlx::Error> {
@@ -171,12 +192,12 @@ impl ModuleStore {
         ensure_guild(&mut *tx, guild_id).await?;
 
         sqlx::query!(
-            "INSERT INTO guild_app_modules (guild_id, application_id, module, enabled)
+            "INSERT INTO guild_slot_modules (guild_id, slot, module, enabled)
              VALUES ($1, $2, $3, $4)
-             ON CONFLICT (guild_id, application_id, module)
+             ON CONFLICT (guild_id, slot, module)
              DO UPDATE SET enabled = EXCLUDED.enabled",
             guild_id,
-            application_id,
+            slot.as_str(),
             module,
             enabled,
         )
@@ -184,12 +205,88 @@ impl ModuleStore {
         .await?;
 
         Channel::ModulesChanged
-            .notify(&mut *tx, &format!("{guild_id}:{application_id}"))
+            .notify(&mut *tx, &format!("{guild_id}:{}", slot.as_str()))
             .await?;
 
         tx.commit().await?;
 
-        self.cache.invalidate(&(guild_id, application_id)).await;
+        self.cache.invalidate(&(guild_id, slot)).await;
         Ok(())
     }
+}
+
+async fn insert_defaults(
+    conn: &mut PgConnection,
+    guild_id: i64,
+    slot: Slot,
+    joined_at: Timestamp,
+    imported_disabled: &HashSet<&str>,
+) -> sqlx::Result<()> {
+    let (modules, enabled): (Vec<String>, Vec<bool>) = command_modules()
+        .map(|m| {
+            let enabled =
+                m.default_enabled(joined_at) && !imported_disabled.contains(m.id);
+            (m.id.to_owned(), enabled)
+        })
+        .unzip();
+
+    sqlx::query!(
+        "INSERT INTO guild_slot_modules (guild_id, slot, module, enabled)
+         SELECT $1, $2, module, enabled
+         FROM UNNEST($3::text[], $4::bool[]) AS t (module, enabled)
+         ON CONFLICT (guild_id, slot, module) DO NOTHING",
+        guild_id,
+        slot.as_str(),
+        &modules,
+        &enabled,
+    )
+    .execute(conn)
+    .await?;
+
+    Ok(())
+}
+
+async fn record_seed(
+    conn: &mut PgConnection,
+    guild_id: i64,
+    slot: Slot,
+    joined_at: Timestamp,
+) -> sqlx::Result<()> {
+    #[expect(
+        trivial_casts,
+        reason = "not a cast: `as T` is sqlx's bind-param type-override syntax, required because TIMESTAMPTZ has no built-in jiff mapping"
+    )]
+    sqlx::query!(
+        "INSERT INTO guild_slot_seeds (guild_id, slot, seeded_at)
+         VALUES ($1, $2, $3)
+         ON CONFLICT (guild_id, slot) DO UPDATE SET seeded_at = EXCLUDED.seeded_at",
+        guild_id,
+        slot.as_str(),
+        joined_at.to_sqlx() as jiff_sqlx::Timestamp,
+    )
+    .execute(conn)
+    .await?;
+
+    Ok(())
+}
+
+async fn other_present(
+    conn: &mut PgConnection,
+    guild_id: i64,
+    application_id: i64,
+    slot: Slot,
+) -> sqlx::Result<bool> {
+    sqlx::query_scalar!(
+        r#"SELECT EXISTS (
+               SELECT 1 FROM guild_presence p
+               JOIN applications a ON a.application_id = p.application_id
+               WHERE p.guild_id = $1 AND a.slot = $2
+                 AND p.application_id <> $3 AND p.left_at IS NULL
+           ) AS "present!""#,
+        guild_id,
+        slot.as_str(),
+        application_id
+    )
+    .fetch_one(conn)
+    .await
 }

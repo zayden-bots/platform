@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO guild_slot_seeds (guild_id, slot, seeded_at)\n         VALUES ($1, $2, $3)\n         ON CONFLICT (guild_id, slot) DO UPDATE SET seeded_at = EXCLUDED.seeded_at",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Text",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "3bcd2061884c524ea41cf6ddfc9e9a88ad65459213719c3fd5de68514598bac2"
+}

@@ -14,6 +14,7 @@ use zayden_app::config::BotConfig;
 use zayden_app::state::AppState;
 
 use crate::Identity;
+use crate::capability::Capabilities;
 
 pub struct ModuleCtx<'a> {
     pub app: &'a Arc<AppState>,
@@ -36,6 +37,7 @@ pub struct WorkerModuleCtx<'a> {
 pub struct StartCtx<'a> {
     pub ctx: &'a Context,
     pub app: Arc<AppState>,
+    pub caps: Arc<Capabilities>,
     pub ready: &'a Ready,
     pub me: Identity,
 }
@@ -43,6 +45,7 @@ pub struct StartCtx<'a> {
 pub struct TaskCtx<'a> {
     pub ctx: &'a Context,
     pub app: Arc<AppState>,
+    pub caps: Arc<Capabilities>,
     pub me: Identity,
 }
 
@@ -50,12 +53,14 @@ pub struct InvocationCtx<'a> {
     pub ctx: &'a Context,
     pub interaction: &'a CommandInteraction,
     pub app: Arc<AppState>,
+    pub caps: Arc<Capabilities>,
     pub me: Identity,
 }
 
 pub struct EventCtx<'a> {
     pub ctx: &'a Context,
     pub app: Arc<AppState>,
+    pub caps: Arc<Capabilities>,
     pub me: Identity,
 }
 
@@ -63,6 +68,7 @@ pub struct ComponentCtx<'a> {
     pub ctx: &'a Context,
     pub interaction: &'a ComponentInteraction,
     pub app: Arc<AppState>,
+    pub caps: Arc<Capabilities>,
     pub me: Identity,
 }
 
@@ -88,6 +94,7 @@ pub struct ModalCtx<'a> {
     pub ctx: &'a Context,
     pub interaction: &'a ModalInteraction,
     pub app: Arc<AppState>,
+    pub caps: Arc<Capabilities>,
     pub me: Identity,
 }
 
@@ -95,5 +102,6 @@ pub struct AutocompleteCtx<'a> {
     pub ctx: &'a Context,
     pub interaction: &'a CommandInteraction,
     pub app: Arc<AppState>,
+    pub caps: Arc<Capabilities>,
     pub me: Identity,
 }
