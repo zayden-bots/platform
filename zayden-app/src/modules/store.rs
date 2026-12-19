@@ -66,6 +66,10 @@ impl ModuleStore {
         self.states(guild_id, slot).await
     }
 
+    pub fn invalidate_all(&self) {
+        self.cache.invalidate_all();
+    }
+
     pub async fn needs_import(
         &self,
         guild_id: i64,

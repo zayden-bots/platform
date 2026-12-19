@@ -159,6 +159,19 @@ async fn resync(
         return Ok(());
     }
 
+    match serves(app, me, as_i64(guild_id.get())).await {
+        Ok(true) => {},
+        Ok(false) => return Ok(()),
+        Err(e) => {
+            warn!(
+                error = ?e,
+                %guild_id,
+                "failed to resolve the serving application; skipping command resync"
+            );
+            return Ok(());
+        },
+    }
+
     let states = app.modules.refresh(as_i64(guild_id.get()), me.slot).await?;
     sync_commands(http, registry, guild_id, &states).await?;
     Ok(())
@@ -234,6 +247,7 @@ pub fn spawn_listener(
                     | AppEvent::DeadlockApp(_),
                 ) => {},
                 Err(RecvError::Lagged(n)) => {
+                    app.modules.invalidate_all();
                     warn!(
                         n,
                         "module listener lagged; missed module changes apply on \

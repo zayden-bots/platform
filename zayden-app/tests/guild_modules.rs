@@ -452,6 +452,26 @@ async fn set_is_visible_through_the_cache(pool: PgPool) -> TestResult {
 }
 
 #[sqlx::test(migrator = "schema::MIGRATOR")]
+async fn invalidate_all_reloads_every_slot(pool: PgPool) -> TestResult {
+    let store = ModuleStore::new(pool.clone());
+    let writer = ModuleStore::new(pool);
+    for slot in Slot::ALL {
+        store.set(GUILD, slot, "music", true).await?;
+        store.states(GUILD, slot).await?;
+        writer.set(GUILD, slot, "music", false).await?;
+    }
+
+    assert_eq!(store.states(GUILD, Slot::Zayden).await?.get("music"), Some(&true));
+    store.invalidate_all();
+
+    for slot in Slot::ALL {
+        assert_eq!(store.states(GUILD, slot).await?.get("music"), Some(&false));
+    }
+
+    Ok(())
+}
+
+#[sqlx::test(migrator = "schema::MIGRATOR")]
 async fn set_for_one_slot_leaves_the_other_alone(pool: PgPool) -> TestResult {
     let store = ModuleStore::new(pool);
     store.set(GUILD, Slot::Maria, "music", true).await?;
