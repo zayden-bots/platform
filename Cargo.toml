@@ -160,7 +160,6 @@ songbird = { git = "https://github.com/serenity-rs/songbird", branch = "serenity
 thiserror = { version = "2", default-features = false }
 
 # -- Collections and concurrency
-dashmap = { version = "6", default-features = false }
 moka = { version = "0.12", default-features = false }
 
 # -- Serialization

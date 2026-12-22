@@ -1,9 +1,8 @@
 use serenity::all::{Context, Guild};
 use sqlx::PgPool;
-use tokio::sync::RwLock;
 use tracing::{info, warn};
 use zayden_app::guilds::{GuildOwner, GuildPresence, JoinKind};
-use zayden_core::{RuntimeState, as_i64, serenity_to_jiff};
+use zayden_core::{as_i64, serenity_to_jiff};
 
 use super::Handler;
 use crate::{Result, module_sync, serving_guard};
@@ -48,8 +47,6 @@ impl Handler {
         {
             warn!(error = ?e, guild_id = %guild.id, "failed to record guild owner");
         }
-
-        ctx.data::<RwLock<RuntimeState>>().read().await.guild_create(guild);
 
         let states = module_sync::seed(
             &ctx.http,

@@ -1,8 +1,5 @@
 use std::sync::Arc;
 
-use dashmap::DashMap;
-use serenity::all::{Guild, GuildId, UserId};
-
 use crate::cache::EmojiCache;
 use crate::cron::CronJob;
 
@@ -12,7 +9,6 @@ use crate::cron::CronJob;
 pub struct RuntimeState {
     emoji_cache: Arc<EmojiCache>,
     cron_jobs: Vec<CronJob>,
-    guild_members: DashMap<GuildId, Vec<UserId>>,
 }
 
 impl RuntimeState {
@@ -41,15 +37,5 @@ impl RuntimeState {
 
     pub const fn jobs_mut(&mut self) -> &mut Vec<CronJob> {
         &mut self.cron_jobs
-    }
-
-    #[must_use]
-    pub const fn guild_members(&self) -> &DashMap<GuildId, Vec<UserId>> {
-        &self.guild_members
-    }
-
-    pub fn guild_create(&self, guild: &Guild) {
-        self.guild_members
-            .insert(guild.id, guild.members.iter().map(|x| x.user.id).collect());
     }
 }
