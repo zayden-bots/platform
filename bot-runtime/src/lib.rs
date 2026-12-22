@@ -7,7 +7,7 @@ use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use secrecy::ExposeSecret;
-use serenity::all::{ClientBuilder, GatewayIntents, Http, Token};
+use serenity::all::{ClientBuilder, Http, Token};
 use songbird::Songbird;
 use tokio::sync::RwLock;
 use tracing::info;
@@ -175,14 +175,7 @@ impl Boot {
                 .expose_secret()
                 .parse::<Token>()
                 .map_err(serenity::Error::Token)?,
-            GatewayIntents::GUILDS
-                | GatewayIntents::GUILD_MEMBERS
-                | GatewayIntents::GUILD_MESSAGES
-                | GatewayIntents::GUILD_MESSAGE_REACTIONS
-                | GatewayIntents::GUILD_VOICE_STATES
-                | GatewayIntents::MESSAGE_CONTENT
-                | GatewayIntents::GUILD_PRESENCES
-                | GatewayIntents::GUILD_WEBHOOKS,
+            modules.intents(),
         );
         if let Some(voice_manager) = voice_manager {
             builder = builder.voice_manager(voice_manager);

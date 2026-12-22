@@ -2,7 +2,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use futures::future::join_all;
-use serenity::all::{FullEvent, Message};
+use serenity::all::{FullEvent, GatewayIntents, Message};
 use tracing::error;
 use zayden_app::state::AppState;
 use zayden_app::tasks::Task;
@@ -21,6 +21,15 @@ use zayden_core::{
 
 use crate::BotError;
 use crate::error::ModuleErrors;
+
+const BASE_INTENTS: GatewayIntents = GatewayIntents::GUILDS
+    .union(GatewayIntents::GUILD_MEMBERS)
+    .union(GatewayIntents::GUILD_MESSAGES)
+    .union(GatewayIntents::GUILD_MESSAGE_REACTIONS)
+    .union(GatewayIntents::GUILD_VOICE_STATES)
+    .union(GatewayIntents::MESSAGE_CONTENT)
+    .union(GatewayIntents::GUILD_PRESENCES)
+    .union(GatewayIntents::GUILD_WEBHOOKS);
 
 pub struct ModuleSet {
     modules: Vec<Box<dyn Module>>,
@@ -65,6 +74,16 @@ impl ModuleSet {
     #[must_use]
     pub fn ids(&self) -> Vec<String> {
         self.modules.iter().map(|m| m.id().to_owned()).collect()
+    }
+
+    /// Typing events arrive for every channel, so only bots that use them ask.
+    #[must_use]
+    pub fn intents(&self) -> GatewayIntents {
+        if self.routes.contains_key(&EventKind::TypingStart) {
+            BASE_INTENTS | GatewayIntents::GUILD_MESSAGE_TYPING
+        } else {
+            BASE_INTENTS
+        }
     }
 
     pub fn register_all(

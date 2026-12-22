@@ -40,6 +40,7 @@ pub enum EventKind {
     ThreadCreate,
     ThreadDelete,
     ChannelDelete,
+    TypingStart,
 }
 
 impl EventKind {
@@ -64,6 +65,7 @@ impl EventKind {
             FullEvent::ThreadCreate { .. } => Some(Self::ThreadCreate),
             FullEvent::ThreadDelete { .. } => Some(Self::ThreadDelete),
             FullEvent::ChannelDelete { .. } => Some(Self::ChannelDelete),
+            FullEvent::TypingStart { .. } => Some(Self::TypingStart),
             _ => None,
         }
     }

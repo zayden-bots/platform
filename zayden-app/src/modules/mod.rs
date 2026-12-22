@@ -172,6 +172,13 @@ pub const MODULES: &[ModuleDef] = &[
         backing: Backing::Commands,
         introduced: Some(Timestamp::constant(1_796_342_400, 0)),
     },
+    ModuleDef {
+        id: "punishment",
+        label: "Punishments",
+        description: "Set someone lines to write, counted one by one in a private thread.",
+        backing: Backing::Commands,
+        introduced: Some(Timestamp::constant(1_797_984_000, 0)),
+    },
 ];
 
 #[derive(Debug)]

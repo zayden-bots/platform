@@ -69,7 +69,8 @@ impl EventHandler for Handler {
             | Event::WebhookUpdate(_)
             | Event::MessageDelete(_)
             | Event::MessageUpdate(_)
-            | Event::ChannelDelete(_) => Some(event),
+            | Event::ChannelDelete(_)
+            | Event::TypingStart(_) => Some(event),
             Event::CommandPermissionsUpdate(_)
             | Event::AutoModRuleCreate(_)
             | Event::AutoModRuleUpdate(_)
@@ -100,7 +101,6 @@ impl EventHandler for Handler {
             | Event::SoundboardSoundUpdate(_)
             | Event::SoundboardSoundsUpdate(_)
             | Event::SoundboardSoundDelete(_)
-            | Event::TypingStart(_)
             | Event::UserUpdate(_)
             | Event::VoiceServerUpdate(_)
             | Event::VoiceChannelStatusUpdate(_)
