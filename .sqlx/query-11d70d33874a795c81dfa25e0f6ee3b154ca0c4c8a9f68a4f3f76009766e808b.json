@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM role_placements\n         WHERE guild_id = $1 AND user_id = $2 AND role_id = $3 AND state = 'found'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int8",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "11d70d33874a795c81dfa25e0f6ee3b154ca0c4c8a9f68a4f3f76009766e808b"
+}

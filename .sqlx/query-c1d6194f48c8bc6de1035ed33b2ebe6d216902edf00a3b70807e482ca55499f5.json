@@ -1,0 +1,47 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT user_id AS \"user_id!\", role_id AS \"role_id!\", kind AS \"kind!\", source\n           FROM (\n               SELECT p.user_id, p.role_id, 'resume' AS kind, NULL AS source, 0 AS turn\n               FROM role_placements p\n               WHERE p.guild_id = $1 AND p.slot = $2\n                 AND p.state IN ('adding', 'removing')\n                 AND p.changed_at < now() - make_interval(secs => $4)\n               UNION ALL\n               SELECT p.user_id, p.role_id, 'remove', NULL, 1\n               FROM role_placements p\n               WHERE p.guild_id = $1 AND p.slot = $2 AND p.state = 'placed'\n                 AND NOT EXISTS (\n                     SELECT 1 FROM role_grants g\n                     WHERE g.guild_id = p.guild_id AND g.user_id = p.user_id\n                       AND g.role_id = p.role_id)\n               UNION ALL\n               SELECT g.user_id, g.role_id, 'add', min(g.source), 2\n               FROM role_grants g\n               WHERE g.guild_id = $1 AND g.slot = $2\n                 AND NOT EXISTS (\n                     SELECT 1 FROM role_placements p\n                     WHERE p.guild_id = g.guild_id AND p.user_id = g.user_id\n                       AND p.role_id = g.role_id)\n               GROUP BY g.user_id, g.role_id\n           ) c\n           ORDER BY turn, user_id, role_id\n           LIMIT $3",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "user_id!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "role_id!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 2,
+        "name": "kind!",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 3,
+        "name": "source",
+        "type_info": "Text",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Text",
+        "Int8",
+        "Float8"
+      ]
+    },
+    "nullable": [
+      null,
+      null,
+      null,
+      null
+    ]
+  },
+  "hash": "c1d6194f48c8bc6de1035ed33b2ebe6d216902edf00a3b70807e482ca55499f5"
+}

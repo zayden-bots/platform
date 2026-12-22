@@ -131,6 +131,18 @@ pub use staff::{
     staff_level,
 };
 
+pub mod roles;
+pub use roles::{
+    Give,
+    Granted,
+    RoleError,
+    RoleFacts,
+    RoleRefusal,
+    check_assignable,
+    grant_now,
+    strip_now,
+};
+
 pub mod snowflake;
 pub use snowflake::{as_i64, as_u64};
 

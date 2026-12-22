@@ -1,0 +1,32 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO role_placements AS p (guild_id, user_id, role_id, slot, state)\n           VALUES ($1, $2, $3, $4, 'adding')\n           ON CONFLICT (guild_id, user_id, role_id) DO UPDATE\n           SET state = 'adding', slot = EXCLUDED.slot, changed_at = now()\n           WHERE p.state NOT IN ('adding', 'removing')\n              OR p.changed_at < now() - make_interval(secs => $5)\n           RETURNING changed_at AS \"changed_at: jiff_sqlx::Timestamp\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "changed_at: jiff_sqlx::Timestamp",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "role_placements",
+            "name": "changed_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int8",
+        "Int8",
+        "Text",
+        "Float8"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "dc7b1ff78b66ceaa9104432a0f5bfafbcac7a54df3e1d06b45abf8be53dbe716"
+}

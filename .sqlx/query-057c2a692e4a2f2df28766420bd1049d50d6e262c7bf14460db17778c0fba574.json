@@ -1,0 +1,33 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH gone AS (\n               DELETE FROM role_grants\n               WHERE guild_id = $1 AND slot = $2 AND source = $3 AND rule = $4\n               RETURNING user_id, role_id\n           )\n           SELECT (SELECT count(*) FROM gone) AS \"count!\",\n                  ARRAY(SELECT DISTINCT p.slot FROM role_placements p\n                        JOIN gone g USING (user_id, role_id)\n                        WHERE p.guild_id = $1) AS \"slots!: Vec<String>\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "count!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "slots!: Vec<String>",
+        "type_info": "TextArray",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Text",
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": [
+      null,
+      null
+    ]
+  },
+  "hash": "057c2a692e4a2f2df28766420bd1049d50d6e262c7bf14460db17778c0fba574"
+}

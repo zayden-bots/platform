@@ -1,0 +1,18 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM role_grants\n         WHERE guild_id = $1 AND user_id = $2 AND slot = $3 AND source = ANY($4)\n           AND granted_at < $5",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int8",
+        "Text",
+        "TextArray",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "8652184e1307ad2d52f7515cac5517d62ad8525c2a683b9fb118f2d0f5c71d1e"
+}

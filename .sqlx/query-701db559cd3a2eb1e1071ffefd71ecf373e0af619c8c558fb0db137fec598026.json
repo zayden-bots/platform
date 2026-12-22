@@ -1,0 +1,39 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE role_placements\n           SET changed_at = now(),\n               state = CASE WHEN EXISTS (\n                   SELECT 1 FROM role_grants\n                   WHERE guild_id = $1 AND user_id = $2 AND role_id = $3)\n                   THEN 'adding' ELSE 'removing' END\n           WHERE guild_id = $1 AND user_id = $2 AND role_id = $3 AND slot = $4\n             AND state IN ('adding', 'removing')\n             AND changed_at < now() - make_interval(secs => $5)\n           RETURNING changed_at AS \"changed_at: jiff_sqlx::Timestamp\",\n                     state = 'adding' AS \"wanted!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "changed_at: jiff_sqlx::Timestamp",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "role_placements",
+            "name": "changed_at"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "wanted!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int8",
+        "Int8",
+        "Text",
+        "Float8"
+      ]
+    },
+    "nullable": [
+      false,
+      null
+    ]
+  },
+  "hash": "701db559cd3a2eb1e1071ffefd71ecf373e0af619c8c558fb0db137fec598026"
+}

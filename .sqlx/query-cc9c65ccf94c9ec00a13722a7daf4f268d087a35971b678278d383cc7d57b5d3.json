@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM role_placements\n         WHERE guild_id = $1 AND slot = $2 AND state = 'add_refused'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "cc9c65ccf94c9ec00a13722a7daf4f268d087a35971b678278d383cc7d57b5d3"
+}

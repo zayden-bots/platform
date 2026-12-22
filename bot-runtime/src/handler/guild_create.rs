@@ -48,6 +48,10 @@ impl Handler {
             warn!(error = ?e, guild_id = %guild.id, "failed to record guild owner");
         }
 
+        if let Err(e) = self.roles_changed(guild.id, pool).await {
+            warn!(error = ?e, guild_id = %guild.id, "failed to retry refused roles");
+        }
+
         let states = module_sync::seed(
             &ctx.http,
             &self.app,

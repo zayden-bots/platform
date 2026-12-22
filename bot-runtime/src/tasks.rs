@@ -2,14 +2,16 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use futures::future::join_all;
-use jiff::Timestamp;
-use serenity::all::{Context, UserId};
+use jiff::{SignedDuration, Timestamp};
+use serenity::all::{Context, GuildId, UserId};
 use tokio::sync::broadcast::error::RecvError;
 use tokio::sync::broadcast::{self};
 use tracing::{error, warn};
 use zayden_app::events::AppEvent;
+use zayden_app::role_grants::{self, ROLE_TASK, RolePayload};
 use zayden_app::state::AppState;
 use zayden_app::tasks::{PLATFORM_STALE_AFTER, ScheduledTasks, Task};
+use zayden_core::roles::{Progress, reconcile};
 use zayden_core::{
     Capabilities,
     DM_TASK,
@@ -19,6 +21,7 @@ use zayden_core::{
     POST_TASK,
     PostPayload,
     TaskCtx,
+    as_u64,
 };
 
 use crate::modules::ModuleSet;
@@ -28,6 +31,10 @@ const IDLE: Duration = Duration::from_secs(60);
 const RETRY: Duration = Duration::from_secs(30);
 const MIN_IDLE: Duration = Duration::from_secs(1);
 const TASK_TIMEOUT: Duration = Duration::from_secs(240);
+const MORE_ROLES: SignedDuration = SignedDuration::from_secs(10);
+const ROLES_RETRY: SignedDuration = SignedDuration::from_mins(1);
+/// Doublings of `ROLES_RETRY`, so a long outage is retried about hourly.
+const ROLES_BACKOFF: u32 = 6;
 
 pub(crate) fn spawn_task_runner(
     ctx: Context,
@@ -37,7 +44,7 @@ pub(crate) fn spawn_task_runner(
     me: Identity,
 ) {
     let mut kinds = modules.task_kinds();
-    kinds.extend([POST_TASK, DM_TASK]);
+    kinds.extend([POST_TASK, DM_TASK, ROLE_TASK]);
 
     let mut events = Some(app.subscribe());
 
@@ -92,6 +99,9 @@ async fn poll(
             tokio::time::timeout(TASK_TIMEOUT, async {
                 if matches!(owned.kind.as_str(), POST_TASK | DM_TASK) {
                     return Some(run_platform(&ctx, &owned).await);
+                }
+                if owned.kind == ROLE_TASK {
+                    return Some(run_roles(&ctx, &app, me, &owned).await);
                 }
                 let cx = TaskCtx { ctx: &ctx, app, caps, me };
                 modules.run_task(&cx, &owned).await
@@ -166,6 +176,34 @@ async fn run_platform(ctx: &Context, task: &Task) -> Result<(), HandlerError> {
             "platform task failed",
         );
     }
+    Ok(())
+}
+
+/// Queues itself again until the guild's roles match its grants.
+async fn run_roles(
+    ctx: &Context,
+    app: &AppState,
+    me: Identity,
+    task: &Task,
+) -> Result<(), HandlerError> {
+    let RolePayload { guild, attempt } =
+        task.payload().map_err(HandlerError::new)?;
+    let guild_id = GuildId::new(as_u64(guild));
+
+    let (delay, attempt) = match reconcile(&ctx.http, &app.db, me, guild_id).await {
+        Ok(Progress::Done) => return Ok(()),
+        Ok(Progress::More) => (MORE_ROLES, 0),
+        Ok(Progress::Waiting) => (ROLES_RETRY, 0),
+        Err(e) => {
+            warn!(error = ?e, guild, attempt, "role run failed");
+            let step = attempt.min(ROLES_BACKOFF);
+            (ROLES_RETRY * 2_i32.pow(step), step + 1)
+        },
+    };
+    let run_at = Timestamp::now().checked_add(delay).unwrap_or(Timestamp::MAX);
+    let mut conn = app.db.acquire().await?;
+    role_grants::queue(&mut conn, me.slot, RolePayload { guild, attempt }, run_at)
+        .await?;
     Ok(())
 }
 

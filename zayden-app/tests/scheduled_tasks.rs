@@ -1,10 +1,12 @@
 use jiff::{SignedDuration, Timestamp};
 use serde_json::json;
 use sqlx::PgPool;
+use zayden_app::applications::{ApplicationStore, NewApplication, Slot};
 use zayden_app::tasks::{NewTask, ScheduledTasks, Task};
 
 const APP: i64 = 1001;
 const OTHER: i64 = 1002;
+const GUILD: i64 = 10;
 
 fn new_task(kind: &'static str, key: &str, run_at: Timestamp) -> NewTask {
     NewTask { kind, key: key.to_owned(), run_at, payload: json!({ "n": 1 }) }
@@ -243,6 +245,120 @@ async fn purge_unclaimed_spares_claimed_fresh_and_other_kinds(pool: PgPool) {
 
     assert_eq!(purged, 1);
     assert_eq!(keys(&pool).await, ["claimed", "t:fresh", "t:lfg"]);
+}
+
+#[expect(
+    clippy::expect_used,
+    reason = "a free helper sits outside the #[test] items clippy.toml exempts"
+)]
+async fn register_default(pool: &PgPool) {
+    let app = NewApplication {
+        application_id: APP,
+        slot: Slot::Zayden,
+        bot_user_id: APP,
+        name: Slot::Zayden.name(),
+        avatar: None,
+    };
+    ApplicationStore::register_default(pool, &app)
+        .await
+        .expect("the application registers");
+}
+
+#[expect(
+    clippy::expect_used,
+    reason = "a free helper sits outside the #[test] items clippy.toml exempts"
+)]
+async fn upsert(pool: &PgPool, slot: Slot, task: &NewTask) -> bool {
+    let mut conn = pool.acquire().await.expect("a connection");
+    ScheduledTasks::upsert_for_guild(&mut conn, GUILD, slot, task)
+        .await
+        .expect("the upsert runs")
+}
+
+struct Row {
+    application_id: i64,
+    run_at: Timestamp,
+    claimed: bool,
+    attempts: i16,
+    payload: serde_json::Value,
+}
+
+#[expect(
+    clippy::expect_used,
+    reason = "a free helper sits outside the #[test] items clippy.toml exempts"
+)]
+async fn only_row(pool: &PgPool) -> Row {
+    let row = sqlx::query!(
+        r#"SELECT application_id,
+                  run_at AS "run_at!: jiff_sqlx::Timestamp",
+                  claimed_at IS NOT NULL AS "claimed!",
+                  attempts,
+                  payload
+           FROM scheduled_tasks"#
+    )
+    .fetch_one(pool)
+    .await
+    .expect("one task");
+    Row {
+        application_id: row.application_id,
+        run_at: row.run_at.to_jiff(),
+        claimed: row.claimed,
+        attempts: row.attempts,
+        payload: row.payload,
+    }
+}
+
+fn close(left: Timestamp, right: Timestamp) -> bool {
+    left.as_microsecond().abs_diff(right.as_microsecond()) < 1_000
+}
+
+#[sqlx::test(migrator = "schema::MIGRATOR")]
+async fn upsert_for_guild_targets_the_serving_application(pool: PgPool) {
+    register_default(&pool).await;
+
+    assert!(!upsert(&pool, Slot::Maria, &new_task("k", "g", ahead(1))).await);
+    assert_eq!(keys(&pool).await, Vec::<String>::new());
+
+    assert!(upsert(&pool, Slot::Zayden, &new_task("k", "g", ahead(1))).await);
+    assert_eq!(keys(&pool).await, ["g"]);
+    assert_eq!(only_row(&pool).await.application_id, APP);
+}
+
+#[sqlx::test(migrator = "schema::MIGRATOR")]
+async fn upsert_for_guild_keeps_the_earlier_time_while_waiting(pool: PgPool) {
+    register_default(&pool).await;
+    let first = ahead(1);
+    upsert(&pool, Slot::Zayden, &new_task("k", "g", first)).await;
+
+    let later =
+        NewTask { payload: json!({ "n": 2 }), ..new_task("k", "g", ahead(5)) };
+    assert!(upsert(&pool, Slot::Zayden, &later).await);
+    let row = only_row(&pool).await;
+    assert!(close(row.run_at, first));
+    assert_eq!(row.payload, json!({ "n": 2 }));
+
+    let earlier = ago(1);
+    upsert(&pool, Slot::Zayden, &new_task("k", "g", earlier)).await;
+    assert!(close(only_row(&pool).await.run_at, earlier));
+}
+
+#[sqlx::test(migrator = "schema::MIGRATOR")]
+async fn upsert_for_guild_rearms_a_running_task(pool: PgPool) {
+    register_default(&pool).await;
+    upsert(&pool, Slot::Zayden, &new_task("k", "g", ago(1))).await;
+    let claimed = ScheduledTasks::claim_due(&pool, APP, &["k"], 10).await.unwrap();
+    assert_eq!(claimed.len(), 1);
+    assert!(only_row(&pool).await.claimed);
+
+    let soon = Timestamp::now() + SignedDuration::from_secs(10);
+    assert!(upsert(&pool, Slot::Zayden, &new_task("k", "g", soon)).await);
+
+    let row = only_row(&pool).await;
+    assert!(!row.claimed);
+    assert_eq!(row.attempts, 0);
+    assert!(close(row.run_at, soon));
+    assert!(!ScheduledTasks::complete(&pool, &claimed[0]).await.unwrap());
+    assert_eq!(keys(&pool).await, ["g"]);
 }
 
 #[test]

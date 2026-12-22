@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE role_placements SET changed_at = changed_at - interval '10 minutes'\n         WHERE user_id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "1109205cb17fd563150292c7f6eaa3d9203b8240b3664075aed5b3eb85d559d8"
+}

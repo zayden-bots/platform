@@ -33,4 +33,11 @@ zayden-app = { workspace = true }
 [dev-dependencies]
 schema = { workspace = true }
 sqlx = { workspace = true, features = ["json", "migrate"] }
-tokio = { workspace = true, features = ["macros", "rt", "test-util"] }
+tokio = { workspace = true, features = [
+  "io-util",
+  "macros",
+  "net",
+  "rt",
+  "sync",
+  "test-util",
+] }

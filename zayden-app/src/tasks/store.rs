@@ -1,8 +1,9 @@
 use jiff::{SignedDuration, Timestamp};
 use jiff_sqlx::ToSqlx;
-use sqlx::PgPool;
+use sqlx::{PgConnection, PgPool};
 
 use super::{CLAIM_TIMEOUT, MAX_ATTEMPTS, NewTask, Task};
+use crate::applications::Slot;
 
 pub struct ScheduledTasks;
 
@@ -77,6 +78,43 @@ impl ScheduledTasks {
         }
 
         tx.commit().await
+    }
+
+    /// Queues a task for the bot that serves the guild; `false` when none does. A
+    /// waiting task keeps the earlier time, and one that is running runs again.
+    #[expect(
+        trivial_casts,
+        reason = "not a cast: `as T` is sqlx's bind-param type-override syntax, required because TIMESTAMPTZ has no built-in jiff mapping"
+    )]
+    pub async fn upsert_for_guild(
+        conn: &mut PgConnection,
+        guild_id: i64,
+        slot: Slot,
+        task: &NewTask,
+    ) -> sqlx::Result<bool> {
+        let result = sqlx::query!(
+            "INSERT INTO scheduled_tasks AS t (application_id, kind, key, run_at, payload)
+             SELECT s.application_id, $3, $4, $5, $6
+             FROM (SELECT serving_application($1, $2) AS application_id) s
+             WHERE s.application_id IS NOT NULL
+             ON CONFLICT (application_id, kind, key) DO UPDATE
+             SET run_at = CASE WHEN t.claimed_at IS NULL
+                     THEN LEAST(t.run_at, EXCLUDED.run_at)
+                     ELSE EXCLUDED.run_at END,
+                 payload = EXCLUDED.payload,
+                 claimed_at = NULL,
+                 attempts = 0",
+            guild_id,
+            slot.as_str(),
+            task.kind,
+            task.key,
+            task.run_at.to_sqlx() as jiff_sqlx::Timestamp,
+            task.payload
+        )
+        .execute(conn)
+        .await?;
+
+        Ok(result.rows_affected() == 1)
     }
 
     pub async fn cancel(

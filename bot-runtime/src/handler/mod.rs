@@ -25,6 +25,7 @@ mod guild_delete;
 mod guild_update;
 mod interaction;
 mod ready;
+mod roles;
 
 use crate::CommandRegistry;
 use crate::delivery::{DeliveryHandle, DeliveryJob};
@@ -54,6 +55,7 @@ impl EventHandler for Handler {
             | Event::GuildUpdate(_)
             | Event::GuildMemberAdd(_)
             | Event::GuildMemberRemove(_)
+            | Event::GuildRoleUpdate(_)
             | Event::MessageCreate(_)
             | Event::ReactionAdd(_)
             | Event::ReactionRemove(_)
@@ -88,7 +90,6 @@ impl EventHandler for Handler {
             | Event::GuildMembersChunk(_)
             | Event::GuildRoleCreate(_)
             | Event::GuildRoleDelete(_)
-            | Event::GuildRoleUpdate(_)
             | Event::GuildStickersUpdate(_)
             | Event::InviteCreate(_)
             | Event::InviteDelete(_)
@@ -195,6 +196,13 @@ impl EventHandler for Handler {
             },
             FullEvent::GuildUpdate { new_data, .. } => {
                 Self::guild_update(new_data, &pool).await
+            },
+
+            FullEvent::GuildMemberAddition { new_member, .. } => {
+                Self::member_joined(self, new_member, &pool).await
+            },
+            FullEvent::GuildRoleUpdate { new, .. } => {
+                Self::roles_changed(self, new.guild_id, &pool).await
             },
 
             FullEvent::Ready { data_about_bot, .. } => {

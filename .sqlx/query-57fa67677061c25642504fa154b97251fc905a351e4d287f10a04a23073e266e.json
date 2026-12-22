@@ -1,0 +1,19 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO scheduled_tasks AS t (application_id, kind, key, run_at, payload)\n             SELECT s.application_id, $3, $4, $5, $6\n             FROM (SELECT serving_application($1, $2) AS application_id) s\n             WHERE s.application_id IS NOT NULL\n             ON CONFLICT (application_id, kind, key) DO UPDATE\n             SET run_at = CASE WHEN t.claimed_at IS NULL\n                     THEN LEAST(t.run_at, EXCLUDED.run_at)\n                     ELSE EXCLUDED.run_at END,\n                 payload = EXCLUDED.payload,\n                 claimed_at = NULL,\n                 attempts = 0",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Text",
+        "Text",
+        "Text",
+        "Timestamptz",
+        "Jsonb"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "57fa67677061c25642504fa154b97251fc905a351e4d287f10a04a23073e266e"
+}

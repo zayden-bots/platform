@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO role_placements AS p (guild_id, user_id, role_id, slot, state)\n         VALUES ($1, $2, $3, $4, 'found')\n         ON CONFLICT (guild_id, user_id, role_id) DO UPDATE\n         SET state = 'found', changed_at = now()\n         WHERE p.state = 'add_refused'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int8",
+        "Int8",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "9b3d6b6b19f7c57a93b75b7e515aa9ecd41e0a7757ff065114048c824e2754c2"
+}

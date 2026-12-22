@@ -1,0 +1,29 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT position AS \"position!\" FROM (\n               SELECT user_id,\n                      ROW_NUMBER() OVER (ORDER BY value DESC, reached_at, user_id) AS position\n               FROM (\n                   SELECT user_id,\n                          CASE WHEN $6 THEN max(value) ELSE sum(value)::bigint END AS value,\n                          max(reached_at) AS reached_at\n                   FROM stat_values\n                   WHERE stat = ANY($1) AND slot = $2 AND period = $3\n                     AND bucket = COALESCE($4::date, '-infinity'::date)\n                     AND ($5::bigint IS NULL OR guild_id = $5)\n                   GROUP BY user_id\n               ) totals\n           ) ranked WHERE user_id = $7",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "position!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "TextArray",
+        "Text",
+        "Text",
+        "Date",
+        "Int8",
+        "Bool",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "3e9b22f6e2d78a422ffe61fc663405d7434906f24a48c80a2414ac1b90539321"
+}

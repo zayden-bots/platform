@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE role_placements SET state = 'placed', changed_at = now()\n         WHERE guild_id = $1 AND slot = $2 AND state = 'remove_refused'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "bb1c79df5eda8ed641e0919c1e9cad2e1506e46d3f122cb27ae86d464957a273"
+}

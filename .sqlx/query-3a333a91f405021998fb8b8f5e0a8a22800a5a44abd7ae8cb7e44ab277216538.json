@@ -1,0 +1,31 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO role_placements (guild_id, user_id, role_id, slot, state)\n           SELECT $1, $2, $3, $4, 'adding'\n           WHERE EXISTS (\n               SELECT 1 FROM role_grants\n               WHERE guild_id = $1 AND user_id = $2 AND role_id = $3)\n           ON CONFLICT DO NOTHING\n           RETURNING changed_at AS \"changed_at: jiff_sqlx::Timestamp\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "changed_at: jiff_sqlx::Timestamp",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "role_placements",
+            "name": "changed_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int8",
+        "Int8",
+        "Text"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "3a333a91f405021998fb8b8f5e0a8a22800a5a44abd7ae8cb7e44ab277216538"
+}
