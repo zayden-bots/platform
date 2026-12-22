@@ -12,11 +12,7 @@ pub struct OverlapError {
 
 impl std::fmt::Display for OverlapError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(
-            f,
-            "registry: prefix '{}' overlaps with already-registered prefix '{}'",
-            self.incoming, self.existing
-        )
+        write!(f, "registry: '{}' conflicts with '{}'", self.incoming, self.existing)
     }
 }
 

@@ -3,6 +3,7 @@ use std::sync::Arc;
 use serenity::all::{CommandInteraction, Context};
 use tracing::{info, warn};
 use zayden_app::state::AppState;
+use zayden_core::fragment::command_path;
 use zayden_core::{Capabilities, Identity, get_option_str};
 
 use super::respond_with_error;
@@ -31,7 +32,7 @@ impl Handler {
             Some(Ok(())) => {},
             Some(Err(e)) => respond_with_error(ctx, interaction, e).await,
             None => {
-                warn!(command = interaction.data.name.as_str(), "unknown command");
+                warn!(command = command_path(&interaction.data), "unknown command");
             },
         }
     }

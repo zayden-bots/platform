@@ -62,6 +62,7 @@ impl ModuleSet {
         Ok(Self { modules, routes, task_routes })
     }
 
+    #[must_use]
     pub fn ids(&self) -> Vec<String> {
         self.modules.iter().map(|m| m.id().to_owned()).collect()
     }
@@ -76,6 +77,18 @@ impl ModuleSet {
         Ok(())
     }
 
+    pub fn register_shared(
+        &self,
+        builder: &mut RegistryBuilder,
+        caps: &Capabilities,
+    ) -> Result<(), OverlapError> {
+        for module in &self.modules {
+            module.register_shared(builder, caps)?;
+        }
+        Ok(())
+    }
+
+    #[must_use]
     pub fn capabilities(&self, app: Arc<AppState>) -> Arc<Capabilities> {
         let mut builder = CapabilityBuilder::new();
         for module in &self.modules {
@@ -84,10 +97,12 @@ impl ModuleSet {
         Arc::new(builder.build(app))
     }
 
+    #[must_use]
     pub fn entity_jobs(&self, me: Identity) -> Vec<CronResult> {
         self.modules.iter().flat_map(|module| module.entity_jobs(me)).collect()
     }
 
+    #[must_use]
     pub fn task_kinds(&self) -> Vec<&'static str> {
         self.modules.iter().flat_map(|module| module.task_kinds()).copied().collect()
     }

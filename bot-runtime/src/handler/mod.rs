@@ -15,6 +15,7 @@ use tokio::sync::RwLock;
 use tracing::{debug, error, trace, warn};
 use zayden_app::state::AppState;
 use zayden_core::ctx::EventCtx;
+use zayden_core::fragment::command_path;
 use zayden_core::module::Screen;
 use zayden_core::{Capabilities, Identity, RuntimeState};
 
@@ -51,6 +52,7 @@ impl EventHandler for Handler {
             Event::GuildCreate(_)
             | Event::GuildDelete(_)
             | Event::GuildUpdate(_)
+            | Event::GuildMemberAdd(_)
             | Event::GuildMemberRemove(_)
             | Event::MessageCreate(_)
             | Event::ReactionAdd(_)
@@ -81,7 +83,6 @@ impl EventHandler for Handler {
             | Event::GuildBanRemove(_)
             | Event::GuildEmojisUpdate(_)
             | Event::GuildIntegrationsUpdate(_)
-            | Event::GuildMemberAdd(_)
             | Event::GuildMemberUpdate(_)
             | Event::GuildMembersChunk(_)
             | Event::GuildRoleCreate(_)
@@ -138,8 +139,8 @@ impl EventHandler for Handler {
             FullEvent::InteractionCreate {
                 interaction: Interaction::Command(interaction),
                 ..
-            } => interaction.data.name.as_str(),
-            _ => "",
+            } => command_path(&interaction.data),
+            _ => String::new(),
         };
 
         let pool = self.app.db.clone();

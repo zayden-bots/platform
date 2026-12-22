@@ -3,6 +3,7 @@ use std::sync::Arc;
 use serenity::all::{CommandInteraction, Context};
 use tracing::{error, warn};
 use zayden_app::state::AppState;
+use zayden_core::fragment::command_path;
 use zayden_core::{Capabilities, Identity};
 
 use crate::handler::Handler;
@@ -22,12 +23,15 @@ impl Handler {
             Some(Err(err)) => {
                 error!(
                     error = ?err,
-                    command = interaction.data.name.as_str(),
+                    command = command_path(&interaction.data),
                     user = interaction.user.name.as_str(),
                     "autocomplete handler error",
                 );
             },
-            None => warn!("Unknown autocomplete command: {}", interaction.data.name),
+            None => warn!(
+                "Unknown autocomplete command: {}",
+                command_path(&interaction.data)
+            ),
         }
 
         Ok(())

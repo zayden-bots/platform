@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::sync::Arc;
 
 use async_trait::async_trait;
@@ -14,6 +15,7 @@ use serenity::all::{
 use tracing::error;
 use zayden_app::state::AppState;
 use zayden_core::error::HandlerError;
+use zayden_core::fragment::command_path;
 use zayden_core::{Capabilities, Identity};
 
 mod autocomplete;
@@ -32,7 +34,7 @@ pub(super) trait Respondable: Send + Sync {
         http: &Http,
         content: &str,
     ) -> serenity::Result<Message>;
-    fn interaction_name(&self) -> &str;
+    fn interaction_name(&self) -> Cow<'_, str>;
     fn user_name(&self) -> &str;
 }
 
@@ -54,8 +56,8 @@ impl Respondable for CommandInteraction {
         .await
     }
 
-    fn interaction_name(&self) -> &str {
-        self.data.name.as_str()
+    fn interaction_name(&self) -> Cow<'_, str> {
+        Cow::Owned(command_path(&self.data))
     }
 
     fn user_name(&self) -> &str {
@@ -81,8 +83,8 @@ impl Respondable for ComponentInteraction {
         .await
     }
 
-    fn interaction_name(&self) -> &str {
-        self.data.custom_id.as_str()
+    fn interaction_name(&self) -> Cow<'_, str> {
+        Cow::Borrowed(self.data.custom_id.as_str())
     }
 
     fn user_name(&self) -> &str {
@@ -108,8 +110,8 @@ impl Respondable for ModalInteraction {
         .await
     }
 
-    fn interaction_name(&self) -> &str {
-        self.data.custom_id.as_str()
+    fn interaction_name(&self) -> Cow<'_, str> {
+        Cow::Borrowed(self.data.custom_id.as_str())
     }
 
     fn user_name(&self) -> &str {
@@ -126,7 +128,7 @@ pub(super) async fn respond_with_error(
         HandlerError::Database(db_err) => {
             error!(
                 error = ?db_err,
-                name = interaction.interaction_name(),
+                name = &*interaction.interaction_name(),
                 user = interaction.user_name(),
                 "database error in interaction handler",
             );
@@ -134,7 +136,7 @@ pub(super) async fn respond_with_error(
         HandlerError::Discord(discord_err) => {
             error!(
                 error = ?discord_err,
-                name = interaction.interaction_name(),
+                name = &*interaction.interaction_name(),
                 user = interaction.user_name(),
                 "discord error in interaction handler",
             );
@@ -148,7 +150,7 @@ pub(super) async fn respond_with_error(
                 error!(
                     error = ?err,
                     send_err = ?send_err,
-                    name = interaction.interaction_name(),
+                    name = &*interaction.interaction_name(),
                     user = interaction.user_name(),
                     "failed to deliver user error message",
                 );
@@ -157,7 +159,7 @@ pub(super) async fn respond_with_error(
         HandlerError::Module { user_message: None, source } => {
             error!(
                 error = ?source,
-                name = interaction.interaction_name(),
+                name = &*interaction.interaction_name(),
                 user = interaction.user_name(),
                 "module error in interaction handler",
             );

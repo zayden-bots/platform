@@ -1,12 +1,14 @@
 use std::borrow::Cow;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 
 use jiff::Timestamp;
 use serenity::all::{
+    CommandData,
     CommandInteraction,
     ComponentInteraction,
     Context,
+    CreateAutocompleteResponse,
     CreateCommand,
     CreateInteractionResponse,
     CreateInteractionResponseFollowup,
@@ -14,6 +16,7 @@ use serenity::all::{
     GuildId,
     MessageFlags,
     ModalInteraction,
+    Permissions,
 };
 use tracing::field::Empty;
 use tracing::{Instrument, info_span, warn};
@@ -21,9 +24,16 @@ use zayden_app::entitlement::{EntitlementScope, Tier};
 use zayden_app::modules::ModuleStates;
 use zayden_app::state::AppState;
 pub use zayden_core::OverlapError;
-use zayden_core::cooldown::CooldownPeriod;
+use zayden_core::cooldown::{Cooldown, CooldownPeriod};
 use zayden_core::ctx::{AutocompleteCtx, ComponentCtx, InvocationCtx, ModalCtx};
 use zayden_core::error::HandlerError;
+use zayden_core::fragment::{
+    CommandFragment,
+    assemble,
+    command_path,
+    fragment_path,
+    missing_permissions,
+};
 use zayden_core::module::{
     ModuleAutocomplete,
     ModuleCommand,
@@ -31,16 +41,92 @@ use zayden_core::module::{
     ModuleModal,
 };
 pub use zayden_core::registry::RegistryBuilder;
-use zayden_core::scope::CommandScope;
+use zayden_core::scope::{CommandMetadata, CommandScope};
 use zayden_core::{Capabilities, CooldownSubject, Cooldowns, DispatchMap, Identity};
 
 const MODULE_OFF: &str = "This module is turned off for this server.";
+
+/// The fragment an interaction resolves to.
+pub struct FragmentMatch<'a> {
+    pub path: &'a str,
+    pub depth: u8,
+    pub fragment: &'a dyn CommandFragment,
+}
+
+impl FragmentMatch<'_> {
+    /// Discord enforces a command's own default permissions, but not a fragment's.
+    fn missing_permissions(&self, interaction: &CommandInteraction) -> Permissions {
+        missing_permissions(
+            self.fragment.metadata().required_perms,
+            self.fragment.umbrella().default_permissions,
+            interaction.member.as_ref().and_then(|member| member.permissions),
+        )
+    }
+}
+
+enum Target<'a> {
+    Command(&'a str, &'a dyn ModuleCommand),
+    Fragment(FragmentMatch<'a>),
+}
+
+impl Target<'_> {
+    const fn path(&self) -> &str {
+        match self {
+            Self::Command(name, _) => name,
+            Self::Fragment(found) => found.path,
+        }
+    }
+
+    const fn depth(&self) -> u8 {
+        match self {
+            Self::Command(..) => 0,
+            Self::Fragment(found) => found.depth,
+        }
+    }
+
+    fn module(&self) -> Option<&'static str> {
+        match self {
+            Self::Command(_, command) => command.module(),
+            Self::Fragment(found) => found.fragment.module(),
+        }
+    }
+
+    fn metadata(&self) -> CommandMetadata {
+        match self {
+            Self::Command(_, command) => command.metadata(),
+            Self::Fragment(found) => found.fragment.metadata(),
+        }
+    }
+
+    fn cooldown(&self, interaction: &CommandInteraction) -> Option<Cooldown> {
+        match self {
+            Self::Command(_, command) => command.cooldown(interaction),
+            Self::Fragment(found) => found.fragment.cooldown(interaction),
+        }
+    }
+
+    fn missing_permissions(&self, interaction: &CommandInteraction) -> Permissions {
+        match self {
+            Self::Command(..) => Permissions::empty(),
+            Self::Fragment(found) => found.missing_permissions(interaction),
+        }
+    }
+
+    async fn run(&self, cx: &InvocationCtx<'_>) -> Result<(), HandlerError> {
+        match self {
+            Self::Command(_, command) => command.run(cx).await,
+            Self::Fragment(found) => found.fragment.run(cx).await,
+        }
+    }
+}
 
 pub struct CommandRegistry {
     commands: HashMap<Cow<'static, str>, Arc<dyn ModuleCommand>>,
     components: DispatchMap<dyn ModuleComponent>,
     modals: DispatchMap<dyn ModuleModal>,
     autocompletes: HashMap<Cow<'static, str>, Arc<dyn ModuleAutocomplete>>,
+    fragments: Vec<Arc<dyn CommandFragment>>,
+    fragments_by_path: HashMap<String, Arc<dyn CommandFragment>>,
     cooldowns: Cooldowns<(u64, String, CooldownSubject)>,
 }
 
@@ -48,11 +134,18 @@ impl CommandRegistry {
     #[must_use]
     pub fn from_builder(builder: RegistryBuilder) -> Arc<Self> {
         let parts = builder.into_parts();
+        let fragments_by_path = parts
+            .fragments
+            .iter()
+            .map(|fragment| (fragment_path(&**fragment), Arc::clone(fragment)))
+            .collect();
         Arc::new(Self {
             commands: parts.commands,
             components: parts.components,
             modals: parts.modals,
             autocompletes: parts.autocompletes,
+            fragments: parts.fragments,
+            fragments_by_path,
             cooldowns: Cooldowns::new(),
         })
     }
@@ -63,6 +156,8 @@ impl CommandRegistry {
         guild_id: GuildId,
         states: &ModuleStates,
     ) -> Vec<CreateCommand<'static>> {
+        let enabled = |module: &str| states.get(module) != Some(&false);
+
         self.commands
             .values()
             .filter(|cmd| match cmd.scope() {
@@ -70,10 +165,19 @@ impl CommandRegistry {
                 CommandScope::Guilds(ids) => ids.contains(&guild_id),
                 CommandScope::ExcludeGuilds(ids) => !ids.contains(&guild_id),
             })
-            .filter(|cmd| {
-                cmd.module().is_none_or(|module| states.get(module) != Some(&false))
-            })
+            .filter(|cmd| cmd.module().is_none_or(enabled))
             .map(|cmd| cmd.definition())
+            .chain(assemble(&self.fragments, enabled))
+            .collect()
+    }
+
+    /// Superset of any guild's `definitions_for`: every module on, scopes ignored.
+    #[must_use]
+    pub fn all_definitions(&self) -> Vec<CreateCommand<'static>> {
+        self.commands
+            .values()
+            .map(|cmd| cmd.definition())
+            .chain(assemble(&self.fragments, |_| true))
             .collect()
     }
 
@@ -89,8 +193,48 @@ impl CommandRegistry {
                 map.entry(module).or_default().push(cmd.name());
             }
         }
+        for fragment in &self.fragments {
+            if let Some(module) = fragment.module() {
+                map.entry(module)
+                    .or_default()
+                    .push(Cow::Owned(fragment_path(&**fragment)));
+            }
+        }
 
         map
+    }
+
+    #[must_use]
+    pub fn modules_with_fragments(&self) -> BTreeSet<&'static str> {
+        self.fragments.iter().filter_map(|fragment| fragment.module()).collect()
+    }
+
+    /// `None` when a `ModuleCommand` owns the name or no fragment has the path.
+    #[must_use]
+    pub fn fragment_for(&self, data: &CommandData) -> Option<FragmentMatch<'_>> {
+        if self.commands.contains_key(data.name.as_str()) {
+            return None;
+        }
+
+        let invoked = command_path(data);
+        let (path, fragment) =
+            self.fragments_by_path.get_key_value(&invoked).or_else(|| {
+                let (group, _) = invoked.rsplit_once(' ')?;
+                self.fragments_by_path.get_key_value(group)
+            })?;
+
+        Some(FragmentMatch {
+            path,
+            depth: if fragment.group().is_some() { 2 } else { 1 },
+            fragment: &**fragment,
+        })
+    }
+
+    fn resolve(&self, data: &CommandData) -> Option<Target<'_>> {
+        self.commands.get_key_value(data.name.as_str()).map_or_else(
+            || self.fragment_for(data).map(Target::Fragment),
+            |(name, command)| Some(Target::Command(name, &**command)),
+        )
     }
 
     pub async fn run_command(
@@ -101,15 +245,16 @@ impl CommandRegistry {
         caps: Arc<Capabilities>,
         me: Identity,
     ) -> Option<Result<(), HandlerError>> {
-        let cmd = Arc::clone(self.commands.get(interaction.data.name.as_str())?);
+        let target = self.resolve(&interaction.data)?;
         let span = info_span!(
             "command",
-            module = cmd.module().unwrap_or("core"),
-            command = &*cmd.name(),
+            module = target.module().unwrap_or("core"),
+            command = target.path(),
             outcome = Empty,
         );
 
-        if let (Some(module), Some(guild_id)) = (cmd.module(), interaction.guild_id)
+        if let (Some(module), Some(guild_id)) =
+            (target.module(), interaction.guild_id)
             && module_disabled(&app, me, guild_id, module).await
         {
             reply_ephemeral(ctx, interaction, MODULE_OFF.to_string()).await;
@@ -117,8 +262,14 @@ impl CommandRegistry {
             return Some(Ok(()));
         }
 
-        let metadata = cmd.metadata();
-        let required = metadata.required_tier;
+        let missing = target.missing_permissions(interaction);
+        if !missing.is_empty() {
+            reply_ephemeral(ctx, interaction, permission_message(missing)).await;
+            span.record("outcome", "forbidden");
+            return Some(Ok(()));
+        }
+
+        let required = target.metadata().required_tier;
         if required != Tier::Free {
             let scope = interaction.guild_id.map_or_else(
                 || EntitlementScope::User(interaction.user.id.get()),
@@ -136,7 +287,7 @@ impl CommandRegistry {
             }
         }
 
-        let cooldown = cmd.cooldown(interaction);
+        let cooldown = target.cooldown(interaction);
         let mut acquired = None;
         if let Some(cooldown) = cooldown {
             let period = match cooldown.period {
@@ -169,7 +320,7 @@ impl CommandRegistry {
                 );
                 let key = (
                     me.application_id.get(),
-                    cooldown.bucket_or(&interaction.data.name).to_owned(),
+                    cooldown.bucket_or(target.path()).to_owned(),
                     subject,
                 );
                 match self.cooldowns.try_acquire(key.clone(), period) {
@@ -188,8 +339,9 @@ impl CommandRegistry {
             }
         }
 
-        let cx = InvocationCtx { ctx, interaction, app, caps, me };
-        let result = cmd.run(&cx).instrument(span.clone()).await;
+        let depth = target.depth();
+        let cx = InvocationCtx { ctx, interaction, app, caps, me, depth };
+        let result = target.run(&cx).instrument(span.clone()).await;
         if result.is_err()
             && cooldown.is_some_and(|cooldown| cooldown.release_on_error)
             && let Some((key, lease)) = acquired
@@ -329,9 +481,32 @@ impl CommandRegistry {
         caps: Arc<Capabilities>,
         me: Identity,
     ) -> Option<Result<(), HandlerError>> {
+        if let Some(found) = self.fragment_for(&interaction.data) {
+            let disabled = match (found.fragment.module(), interaction.guild_id) {
+                (Some(module), Some(guild_id)) => {
+                    module_disabled(&app, me, guild_id, module).await
+                },
+                _ => false,
+            };
+            if disabled || !found.missing_permissions(interaction).is_empty() {
+                let empty = CreateInteractionResponse::Autocomplete(
+                    CreateAutocompleteResponse::new(),
+                );
+                return Some(
+                    interaction
+                        .create_response(&ctx.http, empty)
+                        .await
+                        .map_err(HandlerError::from),
+                );
+            }
+            let depth = found.depth;
+            let cx = AutocompleteCtx { ctx, interaction, app, caps, me, depth };
+            return Some(found.fragment.autocomplete(&cx).await);
+        }
+
         let auto =
             Arc::clone(self.autocompletes.get(interaction.data.name.as_str())?);
-        let cx = AutocompleteCtx { ctx, interaction, app, caps, me };
+        let cx = AutocompleteCtx { ctx, interaction, app, caps, me, depth: 0 };
         Some(auto.run(&cx).await)
     }
 }
@@ -353,6 +528,12 @@ async fn module_disabled(
 
 const fn outcome<T, E>(result: &Result<T, E>) -> &'static str {
     if result.is_ok() { "ok" } else { "error" }
+}
+
+// Discord's client calls a guild a server.
+fn permission_message(missing: Permissions) -> String {
+    let names = missing.get_permission_names().join(", ").replace("Guild", "Server");
+    format!("You need the {names} permission(s) to use this.")
 }
 
 fn upgrade_message(app: &AppState) -> String {

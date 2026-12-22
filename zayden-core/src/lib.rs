@@ -106,6 +106,12 @@ pub use format_num::FormatNum;
 pub mod cooldown;
 pub use cooldown::{Cooldown, CooldownScope, CooldownSubject, Cooldowns};
 
+pub mod fragment;
+pub use fragment::{CommandFragment, GroupDef, Umbrella};
+
+pub mod names;
+pub use names::display_safe;
+
 pub mod scope;
 pub use scope::{CommandMetadata, CommandScope, IdMatch};
 

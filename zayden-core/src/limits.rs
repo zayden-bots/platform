@@ -1,5 +1,12 @@
 pub mod command {
+    pub const PER_GUILD: usize = 100;
     pub const OPTIONS: usize = 25;
+    pub const CHOICES: usize = 25;
+    pub const NAME: usize = 32;
+    pub const DESCRIPTION: usize = 100;
+    pub const CHOICE_NAME: usize = 100;
+    pub const CHOICE_VALUE: usize = 100;
+    pub const CHARACTERS: usize = 8000;
 }
 
 pub mod autocomplete {

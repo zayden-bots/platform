@@ -204,3 +204,19 @@ async fn a_state_read_error_provides_nothing(pool: PgPool) {
         2
     );
 }
+
+#[sqlx::test(migrator = "schema::MIGRATOR")]
+async fn offered_ignores_disabled_modules(pool: PgPool) {
+    let app = app(&pool);
+    let caps = wallets(&app);
+    app.modules
+        .set(GUILD.cast_signed(), Slot::Zayden, "gambling", false)
+        .await
+        .unwrap();
+
+    assert_eq!(names(&caps.offered::<dyn Wallet>()), [
+        ("gambling", "coins"),
+        ("arcade", "gems")
+    ]);
+    assert!(caps.offered::<dyn Unoffered>().is_empty());
+}

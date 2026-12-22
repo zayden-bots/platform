@@ -9,6 +9,8 @@ use serenity::all::{
     CreateInteractionResponseMessage,
     ModalInteraction,
     Ready,
+    ResolvedOption,
+    ResolvedValue,
 };
 use zayden_app::config::BotConfig;
 use zayden_app::state::AppState;
@@ -49,12 +51,44 @@ pub struct TaskCtx<'a> {
     pub me: Identity,
 }
 
+/// Unwraps `depth` levels of subcommand nesting; empty when a level is missing.
+#[must_use]
+pub fn strip_levels(
+    mut options: Vec<ResolvedOption<'_>>,
+    depth: u8,
+) -> Vec<ResolvedOption<'_>> {
+    for _ in 0..depth {
+        options = options
+            .into_iter()
+            .find_map(|option| {
+                if let ResolvedValue::SubCommand(nested)
+                | ResolvedValue::SubCommandGroup(nested) = option.value
+                {
+                    Some(nested.into_vec())
+                } else {
+                    None
+                }
+            })
+            .unwrap_or_default();
+    }
+    options
+}
+
 pub struct InvocationCtx<'a> {
     pub ctx: &'a Context,
     pub interaction: &'a CommandInteraction,
     pub app: Arc<AppState>,
     pub caps: Arc<Capabilities>,
     pub me: Identity,
+    /// How many umbrella levels precede this handler's own options.
+    pub depth: u8,
+}
+
+impl InvocationCtx<'_> {
+    #[must_use]
+    pub fn options(&self) -> Vec<ResolvedOption<'_>> {
+        strip_levels(self.interaction.data.options(), self.depth)
+    }
 }
 
 pub struct EventCtx<'a> {
@@ -104,4 +138,13 @@ pub struct AutocompleteCtx<'a> {
     pub app: Arc<AppState>,
     pub caps: Arc<Capabilities>,
     pub me: Identity,
+    /// How many umbrella levels precede this handler's own options.
+    pub depth: u8,
+}
+
+impl AutocompleteCtx<'_> {
+    #[must_use]
+    pub fn options(&self) -> Vec<ResolvedOption<'_>> {
+        strip_levels(self.interaction.data.options(), self.depth)
+    }
 }

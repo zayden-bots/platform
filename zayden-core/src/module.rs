@@ -6,7 +6,7 @@ use zayden_app::entitlement::Tier;
 use zayden_app::tasks::Task;
 
 use crate::Identity;
-use crate::capability::CapabilityBuilder;
+use crate::capability::{Capabilities, CapabilityBuilder};
 use crate::cooldown::Cooldown;
 use crate::cron::{CronCtx, CronResult, WorkerJobResult};
 use crate::ctx::{
@@ -20,12 +20,14 @@ use crate::ctx::{
 };
 use crate::dispatch_map::OverlapError;
 use crate::error::{HandlerError, ModuleError};
+use crate::fragment::serialized_name;
 use crate::registry::RegistryBuilder;
 use crate::scope::{CommandMetadata, CommandScope, IdMatch};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum EventKind {
     GuildCreate,
+    GuildMemberAddition,
     GuildMemberRemoval,
     Message,
     MessageUpdate,
@@ -49,6 +51,7 @@ impl EventKind {
     pub const fn of(ev: &FullEvent) -> Option<Self> {
         match ev {
             FullEvent::GuildCreate { .. } => Some(Self::GuildCreate),
+            FullEvent::GuildMemberAddition { .. } => Some(Self::GuildMemberAddition),
             FullEvent::GuildMemberRemoval { .. } => Some(Self::GuildMemberRemoval),
             FullEvent::Message { .. } => Some(Self::Message),
             FullEvent::MessageUpdate { .. } => Some(Self::MessageUpdate),
@@ -77,6 +80,15 @@ pub trait Module: Send + Sync + 'static {
     fn id(&self) -> &'static str;
 
     fn register(&self, b: &mut RegistryBuilder) -> Result<(), OverlapError>;
+
+    /// Runs after every module's `register`, with every offered capability.
+    fn register_shared(
+        &self,
+        _b: &mut RegistryBuilder,
+        _caps: &Capabilities,
+    ) -> Result<(), OverlapError> {
+        Ok(())
+    }
 
     fn events(&self) -> &'static [EventKind] {
         &[]
@@ -143,18 +155,7 @@ pub fn require<T>(
 #[async_trait]
 pub trait ModuleCommand: Send + Sync {
     fn name(&self) -> Cow<'static, str> {
-        let command = self.definition();
-        let name = serde_json::to_value(command).map_or_else(
-            |_| String::new(),
-            |value| {
-                value
-                    .get("name")
-                    .and_then(|v| v.as_str())
-                    .map_or_default(String::from)
-            },
-        );
-
-        Cow::Owned(name)
+        Cow::Owned(serialized_name(&self.definition()))
     }
 
     fn definition(&self) -> CreateCommand<'static>;

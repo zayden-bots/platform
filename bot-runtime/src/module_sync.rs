@@ -85,9 +85,13 @@ async fn imported_disabled(
         .map(|command| (command.name.as_str(), command.id))
         .collect::<HashMap<_, _>>();
 
+    // One leftover command's override says nothing about a mostly shared module.
+    let shared = registry.modules_with_fragments();
+
     Ok(registry
         .commands_by_module()
         .into_iter()
+        .filter(|(module, _names)| !shared.contains(module))
         .filter(|(_module, names)| {
             let known = names
                 .iter()

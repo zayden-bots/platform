@@ -73,7 +73,8 @@ impl Capabilities {
         entries
             .iter()
             .filter(|(module, _)| enabled(states.as_deref(), module))
-            .find_map(|(_, cap)| cap.downcast_ref::<Arc<C>>().map(Arc::clone))
+            .find_map(downcast)
+            .map(|(_, cap)| cap)
     }
 
     pub async fn all<C: ?Sized + Send + Sync + 'static>(
@@ -90,9 +91,20 @@ impl Capabilities {
         entries
             .iter()
             .filter(|(module, _)| enabled(states.as_deref(), module))
-            .filter_map(|(module, cap)| {
-                cap.downcast_ref::<Arc<C>>().map(|cap| (*module, Arc::clone(cap)))
-            })
+            .filter_map(downcast)
+            .collect()
+    }
+
+    /// Every provider in registration order, enabled or not; for registration only.
+    #[must_use]
+    pub fn offered<C: ?Sized + Send + Sync + 'static>(
+        &self,
+    ) -> Vec<(&'static str, Arc<C>)> {
+        self.entries
+            .get(&TypeId::of::<Arc<C>>())
+            .into_iter()
+            .flatten()
+            .filter_map(downcast)
             .collect()
     }
 
@@ -115,6 +127,12 @@ impl Capabilities {
             },
         }
     }
+}
+
+fn downcast<C: ?Sized + Send + Sync + 'static>(
+    (module, cap): &Entry,
+) -> Option<(&'static str, Arc<C>)> {
+    cap.downcast_ref::<Arc<C>>().map(|cap| (*module, Arc::clone(cap)))
 }
 
 fn enabled(states: Option<&ModuleStates>, module: &str) -> bool {

@@ -31,7 +31,7 @@ pub mod worker;
 
 pub use error::{BotError, Result};
 pub use handler::Handler;
-pub use modules::{Assembly, ModuleList};
+pub use modules::{Assembly, ModuleList, ModuleSet};
 pub use parent_token::parent_token;
 pub use registry::{CommandRegistry, OverlapError, RegistryBuilder};
 use tracing::warn;
@@ -43,19 +43,26 @@ use zayden_app::config::BotConfig;
 use zayden_app::events::listener::EventListener;
 use zayden_app::state::AppState;
 use zayden_app::telemetry::{LogFormat, install_metrics};
-use zayden_core::{Identity, ModuleCtx, RuntimeState, as_i64};
+use zayden_core::fragment::check_limits;
+use zayden_core::{Capabilities, Identity, ModuleCtx, RuntimeState, as_i64};
 
-use crate::modules::ModuleSet;
 use crate::sqlx_lib::new_pool_with_retry;
 use crate::webhook_logger::WebhookLogger;
 
 pub fn build_registry(
     modules: &ModuleSet,
-) -> std::result::Result<Arc<CommandRegistry>, OverlapError> {
+    caps: &Capabilities,
+) -> Result<Arc<CommandRegistry>> {
+    let conflict = |e: OverlapError| BotError::Other(e.to_string());
+
     let mut builder = RegistryBuilder::new();
-    modules.register_all(&mut builder)?;
+    modules.register_all(&mut builder).map_err(conflict)?;
+    modules.register_shared(&mut builder, caps).map_err(conflict)?;
+    builder.check().map_err(conflict)?;
 
     let registry = CommandRegistry::from_builder(builder);
+    check_limits(&registry.all_definitions())
+        .map_err(|e| BotError::Other(format!("command limits: {e}")))?;
 
     let by_module = registry.commands_by_module();
     if !by_module.is_empty() {
@@ -155,8 +162,7 @@ impl Boot {
         let caps = modules.capabilities(Arc::clone(&app_state));
         let bot_state = Arc::new(RwLock::new(bot_state_inner));
 
-        let registry =
-            build_registry(&modules).map_err(|e| BotError::Other(e.to_string()))?;
+        let registry = build_registry(&modules, &caps)?;
         let linked_ids = modules.ids();
         let linked = linked_ids.iter().map(String::as_str).collect::<Vec<_>>();
         zayden_app::modules::validate(&linked, &registry.commands_by_module())?;
