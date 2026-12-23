@@ -220,3 +220,41 @@ async fn offered_ignores_disabled_modules(pool: PgPool) {
     ]);
     assert!(caps.offered::<dyn Unoffered>().is_empty());
 }
+
+#[sqlx::test(migrator = "schema::MIGRATOR")]
+async fn gate_blocks_only_modules_switched_off(pool: PgPool) {
+    let app = app(&pool);
+    let caps = Capabilities::empty(Arc::clone(&app));
+    let guild_id = GUILD.cast_signed();
+    app.modules.set(guild_id, Slot::Zayden, "gambling", false).await.unwrap();
+    app.modules.set(guild_id, Slot::Zayden, "arcade", true).await.unwrap();
+
+    let gate = caps.gate(guild(Slot::Zayden)).await.unwrap();
+
+    assert!(!gate.allows("gambling"));
+    assert!(gate.allows("arcade"));
+    assert!(gate.allows("levels"));
+}
+
+#[sqlx::test(migrator = "schema::MIGRATOR")]
+async fn gate_without_a_guild_allows_all(pool: PgPool) {
+    let app = app(&pool);
+    let caps = Capabilities::empty(Arc::clone(&app));
+    app.modules
+        .set(GUILD.cast_signed(), Slot::Zayden, "gambling", false)
+        .await
+        .unwrap();
+    pool.close().await;
+
+    let gate = caps.gate(Scope::new(None, Slot::Zayden)).await.unwrap();
+
+    assert!(gate.allows("gambling"));
+}
+
+#[sqlx::test(migrator = "schema::MIGRATOR")]
+async fn gate_is_none_when_the_switches_cannot_be_read(pool: PgPool) {
+    let caps = Capabilities::empty(app(&pool));
+    pool.close().await;
+
+    assert!(caps.gate(guild(Slot::Zayden)).await.is_none());
+}

@@ -1,7 +1,9 @@
+pub mod avatar;
 pub mod error;
 pub mod fonts;
 pub mod image;
 pub mod renderer;
+pub mod text;
 
 pub use error::GraphicsError;
 pub use image::{AVATAR_MAX_BYTES, decode_avatar};

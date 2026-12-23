@@ -1,0 +1,12 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE activity_receipts\n         SET at = now() - CASE key WHEN 'old' THEN interval '91 days'\n                                   ELSE interval '89 days' END",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": []
+  },
+  "hash": "f9a12ddb249fb67643d1450e14dd11dd25d0c20c1a4524d42df3c977dbc873f9"
+}

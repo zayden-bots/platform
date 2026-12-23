@@ -21,6 +21,16 @@ impl Scope {
     }
 }
 
+/// Which modules may act in a scope, read once.
+pub struct Gate(Option<Arc<ModuleStates>>);
+
+impl Gate {
+    #[must_use]
+    pub fn allows(&self, module: &str) -> bool {
+        self.0.as_ref().is_none_or(|states| states.get(module) != Some(&false))
+    }
+}
+
 type Entry = (&'static str, Box<dyn Any + Send + Sync>);
 
 #[derive(Default)]
@@ -68,11 +78,11 @@ impl Capabilities {
         scope: Scope,
     ) -> Option<Arc<C>> {
         let entries = self.entries.get(&TypeId::of::<Arc<C>>())?;
-        let states = self.states(scope).await?;
+        let gate = self.gate(scope).await?;
 
         entries
             .iter()
-            .filter(|(module, _)| enabled(states.as_deref(), module))
+            .filter(|(module, _)| gate.allows(module))
             .find_map(downcast)
             .map(|(_, cap)| cap)
     }
@@ -84,13 +94,13 @@ impl Capabilities {
         let Some(entries) = self.entries.get(&TypeId::of::<Arc<C>>()) else {
             return Vec::new();
         };
-        let Some(states) = self.states(scope).await else {
+        let Some(gate) = self.gate(scope).await else {
             return Vec::new();
         };
 
         entries
             .iter()
-            .filter(|(module, _)| enabled(states.as_deref(), module))
+            .filter(|(module, _)| gate.allows(module))
             .filter_map(downcast)
             .collect()
     }
@@ -108,20 +118,20 @@ impl Capabilities {
             .collect()
     }
 
-    /// `None` fails closed; `Some(None)` applies no filter.
-    async fn states(&self, scope: Scope) -> Option<Option<Arc<ModuleStates>>> {
+    /// `None` when the switches can't be read; treat every module as off.
+    pub async fn gate(&self, scope: Scope) -> Option<Gate> {
         let Some(guild) = scope.guild else {
-            return Some(None);
+            return Some(Gate(None));
         };
 
         match self.app.modules.states(guild.get().cast_signed(), scope.slot).await {
-            Ok(states) => Some(Some(states)),
+            Ok(states) => Some(Gate(Some(states))),
             Err(e) => {
                 warn!(
                     error = ?e,
                     guild_id = %guild,
                     slot = scope.slot.as_str(),
-                    "failed to read module states; no capability provided"
+                    "failed to read module states; treating every module as off"
                 );
                 None
             },
@@ -133,8 +143,4 @@ fn downcast<C: ?Sized + Send + Sync + 'static>(
     (module, cap): &Entry,
 ) -> Option<(&'static str, Arc<C>)> {
     cap.downcast_ref::<Arc<C>>().map(|cap| (*module, Arc::clone(cap)))
-}
-
-fn enabled(states: Option<&ModuleStates>, module: &str) -> bool {
-    states.is_none_or(|states| states.get(module) != Some(&false))
 }

@@ -3,7 +3,7 @@ use std::sync::Arc;
 use serenity::all::{Context, ModalInteraction};
 use tracing::{info, warn};
 use zayden_app::state::AppState;
-use zayden_core::{Capabilities, Identity, parse_modal_components};
+use zayden_core::{Capabilities, Identity};
 
 use super::respond_with_error;
 use crate::{CommandRegistry, Handler, Result};
@@ -17,12 +17,8 @@ impl Handler {
         registry: Arc<CommandRegistry>,
         me: Identity,
     ) -> Result<()> {
-        let inputs = parse_modal_components(interaction.data.components.as_slice());
-
-        info!(
-            "{} ran modal: {} {:?}",
-            interaction.user.name, interaction.data.custom_id, inputs
-        );
+        // Never the submitted text: forms take passwords and puzzle answers.
+        info!("{} ran modal: {}", interaction.user.name, interaction.data.custom_id);
 
         match registry.run_modal(ctx, interaction, app, caps, me).await {
             Some(Ok(())) => {},

@@ -2,8 +2,9 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use futures::future::join_all;
-use serenity::all::{FullEvent, GatewayIntents, Message};
+use serenity::all::{FullEvent, GatewayIntents, GuildId, Message, VoiceState};
 use tracing::error;
+use zayden_app::presence::VoiceMove;
 use zayden_app::state::AppState;
 use zayden_app::tasks::Task;
 use zayden_core::ctx::{EventCtx, StartCtx, TaskCtx};
@@ -12,11 +13,13 @@ use zayden_core::{
     Capabilities,
     CapabilityBuilder,
     CronResult,
+    Gate,
     HandlerError,
     Identity,
     ModuleError,
     OverlapError,
     RegistryBuilder,
+    Scope,
 };
 
 use crate::BotError;
@@ -35,6 +38,60 @@ pub struct ModuleSet {
     modules: Vec<Box<dyn Module>>,
     routes: HashMap<EventKind, Vec<usize>>,
     task_routes: HashMap<&'static str, usize>,
+}
+
+/// Kinds a switched-off module never sees; the others reach it so it can clean up.
+const fn gated(kind: EventKind) -> bool {
+    matches!(
+        kind,
+        EventKind::Message
+            | EventKind::MessageUpdate
+            | EventKind::ReactionAdd
+            | EventKind::ReactionRemove
+            | EventKind::TypingStart
+            | EventKind::PresenceUpdate
+    )
+}
+
+/// `gate` is `None` when the switches could not be read.
+#[must_use]
+pub fn may_see(module: &str, kind: EventKind, gate: Option<&Gate>) -> bool {
+    !gated(kind) || gate.is_some_and(|gate| gate.allows(module))
+}
+
+/// Covers the kinds in `gated`; one missing here would never be gated.
+#[expect(
+    clippy::wildcard_enum_match_arm,
+    reason = "only the gated kinds need their guild"
+)]
+const fn guild_of(ev: &FullEvent) -> Option<GuildId> {
+    match ev {
+        FullEvent::Message { new_message } => new_message.guild_id,
+        FullEvent::MessageUpdate { event, .. } => event.message.guild_id,
+        FullEvent::ReactionAdd { add_reaction, .. } => add_reaction.guild_id,
+        FullEvent::ReactionRemove { removed_reaction, .. } => {
+            removed_reaction.guild_id
+        },
+        FullEvent::TypingStart { event } => event.guild_id,
+        FullEvent::PresenceUpdate { new_data, .. } => new_data.guild_id,
+        _ => None,
+    }
+}
+
+fn log_failures(
+    kind: EventKind,
+    results: Vec<(&'static str, Result<(), HandlerError>)>,
+) {
+    for (id, result) in results {
+        if let Err(e) = result {
+            error!(
+                module = id,
+                event = ?kind,
+                error = ?e,
+                "module event handler failed",
+            );
+        }
+    }
 }
 
 fn task_routes(
@@ -143,7 +200,8 @@ impl ModuleSet {
     }
 
     pub async fn screen_message(&self, cx: &EventCtx<'_>, msg: &Message) -> Screen {
-        for module in self.routed(EventKind::Message) {
+        let modules = self.admitted(cx, EventKind::Message, msg.guild_id).await;
+        for module in modules {
             match module.screen_message(cx, msg).await {
                 Ok(Screen::Pass) => {},
                 Ok(Screen::Consumed) => return Screen::Consumed,
@@ -166,21 +224,45 @@ impl ModuleSet {
             return;
         };
 
-        let results = join_all(self.routed(kind).map(|module| async move {
+        let modules = self.admitted(cx, kind, guild_of(ev)).await;
+        let results = join_all(modules.into_iter().map(|module| async move {
             (module.id(), module.on_event(cx, ev).await)
         }))
         .await;
 
-        for (id, result) in results {
-            if let Err(e) = result {
-                error!(
-                    module = id,
-                    event = ?kind,
-                    error = ?e,
-                    "module event handler failed",
-                );
-            }
-        }
+        log_failures(kind, results);
+    }
+
+    pub async fn voice(
+        &self,
+        cx: &EventCtx<'_>,
+        moved: &VoiceMove,
+        state: &VoiceState,
+    ) {
+        let kind = EventKind::VoiceStateUpdate;
+        let results = join_all(self.routed(kind).map(|module| async move {
+            (module.id(), module.on_voice(cx, moved, state).await)
+        }))
+        .await;
+
+        log_failures(kind, results);
+    }
+
+    async fn admitted(
+        &self,
+        cx: &EventCtx<'_>,
+        kind: EventKind,
+        guild: Option<GuildId>,
+    ) -> Vec<&dyn Module> {
+        let gate = if gated(kind) && self.routes.contains_key(&kind) {
+            cx.caps.gate(Scope::new(guild, cx.me.slot)).await
+        } else {
+            None
+        };
+
+        self.routed(kind)
+            .filter(|module| may_see(module.id(), kind, gate.as_ref()))
+            .collect()
     }
 
     fn routed(&self, kind: EventKind) -> impl Iterator<Item = &dyn Module> {

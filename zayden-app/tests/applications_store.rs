@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+
 use secrecy::{ExposeSecret, SecretString};
 use sqlx::PgPool;
 use sqlx::postgres::PgListener;
@@ -107,6 +109,24 @@ async fn present_in_guild_lists_only_present_applications(pool: PgPool) {
     assert_eq!(present.iter().map(|app| app.application_id).collect::<Vec<_>>(), [
         OTHER_DEFAULT
     ]);
+}
+
+#[sqlx::test(migrator = "schema::MIGRATOR")]
+async fn present_among_keeps_the_guilds_a_bot_is_still_in(pool: PgPool) {
+    const LEFT: i64 = GUILD + 1;
+    const NEVER: i64 = GUILD + 2;
+    let joined = jiff::Timestamp::constant(1_750_000_000, 0);
+    ApplicationStore::register_default(&pool, &default_app(ZAYDEN, "Zayden"))
+        .await
+        .unwrap();
+    GuildPresence::joined(&pool, GUILD, ZAYDEN, joined).await.unwrap();
+    GuildPresence::joined(&pool, LEFT, ZAYDEN, joined).await.unwrap();
+    GuildPresence::left(&pool, LEFT, ZAYDEN).await.unwrap();
+
+    let present =
+        ApplicationStore::present_among(&pool, &[GUILD, LEFT, NEVER]).await.unwrap();
+
+    assert_eq!(present, HashSet::from([GUILD]));
 }
 
 #[sqlx::test(migrator = "schema::MIGRATOR")]

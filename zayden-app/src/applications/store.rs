@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+
 use secrecy::{ExposeSecret, SecretString};
 use sqlx::PgPool;
 
@@ -350,6 +352,21 @@ impl ApplicationStore {
             })
         })
         .collect()
+    }
+
+    /// Which of `guilds` any of the bots is in.
+    pub async fn present_among(
+        pool: &PgPool,
+        guilds: &[i64],
+    ) -> sqlx::Result<HashSet<i64>> {
+        let present = sqlx::query_scalar!(
+            "SELECT DISTINCT guild_id FROM guild_presence
+             WHERE guild_id = ANY($1) AND left_at IS NULL",
+            guilds
+        )
+        .fetch_all(pool)
+        .await?;
+        Ok(present.into_iter().collect())
     }
 
     pub async fn set_status(

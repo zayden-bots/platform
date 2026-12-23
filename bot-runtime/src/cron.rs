@@ -9,6 +9,7 @@ use tokio::sync::RwLock;
 use tokio::time::sleep;
 use tracing::{Instrument, debug, error, info, info_span};
 use zayden_app::entitlement::EntitlementService;
+use zayden_app::receipts;
 use zayden_app::tasks::{PLATFORM_STALE_AFTER, ScheduledTasks};
 use zayden_core::{
     CronJob,
@@ -69,6 +70,15 @@ impl PlatformTaskGc {
                         Ok(_) => {},
                         Err(e) => {
                             error!(error = ?e, "platform task gc failed");
+                        },
+                    }
+                    match receipts::purge(&db, receipts::KEEP).await {
+                        Ok(n) if n > 0 => {
+                            info!(purged = n, "activity receipt gc completed");
+                        },
+                        Ok(_) => {},
+                        Err(e) => {
+                            error!(error = ?e, "activity receipt gc failed");
                         },
                     }
                 }

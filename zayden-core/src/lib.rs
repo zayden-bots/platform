@@ -74,6 +74,7 @@ pub use retry::{
 };
 
 pub mod announce;
+pub mod answer;
 pub mod feed;
 
 pub mod templates;
@@ -153,7 +154,7 @@ pub mod timezone;
 pub use timezone::{UserTimezone, locale_to_timezone};
 
 pub mod capability;
-pub use capability::{Capabilities, CapabilityBuilder, Scope};
+pub use capability::{Capabilities, CapabilityBuilder, Gate, Scope};
 
 pub mod ctx;
 pub use ctx::{

@@ -31,7 +31,7 @@ pub mod worker;
 
 pub use error::{BotError, Result};
 pub use handler::Handler;
-pub use modules::{Assembly, ModuleList, ModuleSet};
+pub use modules::{Assembly, ModuleList, ModuleSet, may_see};
 pub use parent_token::parent_token;
 pub use registry::{CommandRegistry, OverlapError, RegistryBuilder};
 use tracing::warn;

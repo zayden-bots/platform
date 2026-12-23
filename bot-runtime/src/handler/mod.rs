@@ -26,6 +26,7 @@ mod guild_update;
 mod interaction;
 mod ready;
 mod roles;
+mod voice;
 
 use crate::CommandRegistry;
 use crate::delivery::{DeliveryHandle, DeliveryJob};
@@ -46,9 +47,16 @@ pub struct Handler {
 impl EventHandler for Handler {
     fn filter_event(
         &self,
-        _context: &Context,
+        context: &Context,
         event: Box<Event>,
     ) -> Option<Box<Event>> {
+        // `dispatch` runs one task per event and can see a leave before its join.
+        if let Event::VoiceStateUpdate(update) = *event {
+            self.voice_changed(context, update.voice_state);
+            return None;
+        }
+        self.sync_voice(&event);
+
         match &*event {
             Event::GuildCreate(_)
             | Event::GuildDelete(_)
@@ -61,7 +69,6 @@ impl EventHandler for Handler {
             | Event::ReactionRemove(_)
             | Event::PresenceUpdate(_)
             | Event::Ready(_)
-            | Event::VoiceStateUpdate(_)
             | Event::InteractionCreate(_)
             | Event::ThreadCreate(_)
             | Event::ThreadDelete(_)
@@ -104,6 +111,7 @@ impl EventHandler for Handler {
             | Event::SoundboardSoundDelete(_)
             | Event::UserUpdate(_)
             | Event::VoiceServerUpdate(_)
+            | Event::VoiceStateUpdate(_)
             | Event::VoiceChannelStatusUpdate(_)
             | Event::IntegrationCreate(_)
             | Event::IntegrationUpdate(_)

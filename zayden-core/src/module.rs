@@ -1,8 +1,15 @@
 use std::borrow::Cow;
 
 use async_trait::async_trait;
-use serenity::all::{CommandInteraction, CreateCommand, FullEvent, Message};
+use serenity::all::{
+    CommandInteraction,
+    CreateCommand,
+    FullEvent,
+    Message,
+    VoiceState,
+};
 use zayden_app::entitlement::Tier;
+use zayden_app::presence::VoiceMove;
 use zayden_app::tasks::Task;
 
 use crate::Identity;
@@ -61,7 +68,6 @@ impl EventKind {
             FullEvent::ReactionRemove { .. } => Some(Self::ReactionRemove),
             FullEvent::PresenceUpdate { .. } => Some(Self::PresenceUpdate),
             FullEvent::Ready { .. } => Some(Self::Ready),
-            FullEvent::VoiceStateUpdate { .. } => Some(Self::VoiceStateUpdate),
             FullEvent::ThreadCreate { .. } => Some(Self::ThreadCreate),
             FullEvent::ThreadDelete { .. } => Some(Self::ThreadDelete),
             FullEvent::ChannelDelete { .. } => Some(Self::ChannelDelete),
@@ -112,6 +118,18 @@ pub trait Module: Send + Sync + 'static {
         &self,
         _cx: &EventCtx<'_>,
         _ev: &FullEvent,
+    ) -> Result<(), HandlerError> {
+        Ok(())
+    }
+
+    /// Runs for every voice change, even while the module is off, so it can clean
+    /// up. Calls for the same member can overlap or finish out of order;
+    /// `app.presence` is current.
+    async fn on_voice(
+        &self,
+        _cx: &EventCtx<'_>,
+        _moved: &VoiceMove,
+        _state: &VoiceState,
     ) -> Result<(), HandlerError> {
         Ok(())
     }

@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO privacy_choices (user_id, feature, allowed)\n         SELECT $1, c.feature, c.allowed\n         FROM UNNEST($2::text[], $3::boolean[]) AS c (feature, allowed)\n         ON CONFLICT (user_id, feature) DO UPDATE\n         SET allowed = EXCLUDED.allowed, changed_at = now()",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "TextArray",
+        "BoolArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "7eda053c647314323768e400b95412b30b60f89de01115587d6294e873cbd67e"
+}

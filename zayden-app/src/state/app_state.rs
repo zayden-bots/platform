@@ -11,6 +11,7 @@ use crate::config::{BotConfig, RadioStation, SettingsRegistry};
 use crate::entitlement::{EntitlementService, Tier};
 use crate::events::AppEvent;
 use crate::modules::ModuleStore;
+use crate::presence::Presence;
 use crate::services::http::ClientBuilderExt;
 use crate::serving::ServingResolver;
 
@@ -30,6 +31,7 @@ pub struct AppState {
     pub settings: SettingsRegistry,
     pub entitlements: Arc<EntitlementService>,
     pub modules: Arc<ModuleStore>,
+    pub presence: Arc<Presence>,
     pub serving: Arc<ServingResolver>,
     pub events: Sender<AppEvent>,
     pub http: reqwest::Client,
@@ -91,6 +93,7 @@ impl AppState {
             settings,
             entitlements,
             modules,
+            presence: Arc::new(Presence::new()),
             serving,
             events,
             http: http_client(),
