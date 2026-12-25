@@ -61,7 +61,7 @@ impl Respondable for CommandInteraction {
     }
 
     fn user_name(&self) -> &str {
-        self.user.name.as_str()
+        self.user().name.as_str()
     }
 }
 
@@ -88,7 +88,7 @@ impl Respondable for ComponentInteraction {
     }
 
     fn user_name(&self) -> &str {
-        self.user.name.as_str()
+        self.user().name.as_str()
     }
 }
 
@@ -115,7 +115,7 @@ impl Respondable for ModalInteraction {
     }
 
     fn user_name(&self) -> &str {
-        self.user.name.as_str()
+        self.user().name.as_str()
     }
 }
 

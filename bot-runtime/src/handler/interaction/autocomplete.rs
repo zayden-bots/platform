@@ -24,7 +24,7 @@ impl Handler {
                 error!(
                     error = ?err,
                     command = command_path(&interaction.data),
-                    user = interaction.user.name.as_str(),
+                    user = interaction.user().name.as_str(),
                     "autocomplete handler error",
                 );
             },

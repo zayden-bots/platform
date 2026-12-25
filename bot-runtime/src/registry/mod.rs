@@ -59,7 +59,7 @@ impl FragmentMatch<'_> {
         missing_permissions(
             self.fragment.metadata().required_perms,
             self.fragment.umbrella().default_permissions,
-            interaction.member.as_ref().and_then(|member| member.permissions),
+            interaction.member().and_then(|member| member.permissions),
         )
     }
 }
@@ -272,10 +272,10 @@ impl CommandRegistry {
         let required = target.metadata().required_tier;
         if required != Tier::Free {
             let scope = interaction.guild_id.map_or_else(
-                || EntitlementScope::User(interaction.user.id.get()),
+                || EntitlementScope::User(interaction.user().id.get()),
                 |gid| {
                     EntitlementScope::UserInGuild(
-                        interaction.user.id.get(),
+                        interaction.user().id.get(),
                         gid.get(),
                     )
                 },
@@ -304,7 +304,7 @@ impl CommandRegistry {
                         },
                         None => {
                             app.entitlements
-                                .user_tier(interaction.user.id.get())
+                                .user_tier(interaction.user().id.get())
                                 .await
                         },
                     };
@@ -316,7 +316,7 @@ impl CommandRegistry {
                 let subject = cooldown.subject(
                     interaction.guild_id,
                     interaction.channel_id,
-                    interaction.user.id,
+                    interaction.user().id,
                 );
                 let key = (
                     me.application_id.get(),
@@ -403,10 +403,10 @@ impl CommandRegistry {
         let required = comp.required_tier();
         if required != Tier::Free {
             let scope = interaction.guild_id.map_or_else(
-                || EntitlementScope::User(interaction.user.id.get()),
+                || EntitlementScope::User(interaction.user().id.get()),
                 |gid| {
                     EntitlementScope::UserInGuild(
-                        interaction.user.id.get(),
+                        interaction.user().id.get(),
                         gid.get(),
                     )
                 },
@@ -452,10 +452,10 @@ impl CommandRegistry {
         let required = modal.required_tier();
         if required != Tier::Free {
             let scope = interaction.guild_id.map_or_else(
-                || EntitlementScope::User(interaction.user.id.get()),
+                || EntitlementScope::User(interaction.user().id.get()),
                 |gid| {
                     EntitlementScope::UserInGuild(
-                        interaction.user.id.get(),
+                        interaction.user().id.get(),
                         gid.get(),
                     )
                 },

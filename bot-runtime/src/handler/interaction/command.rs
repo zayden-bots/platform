@@ -23,7 +23,7 @@ impl Handler {
 
         info!(
             "{} ran command: {}{}",
-            interaction.user.name,
+            interaction.user().name,
             interaction.data.name,
             get_option_str(&options)
         );

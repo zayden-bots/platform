@@ -22,7 +22,9 @@ impl Handler {
 
         info!(
             "{} ran component: {} - {}",
-            interaction.user.name, custom_id, interaction.message.id,
+            interaction.user().name,
+            custom_id,
+            interaction.message.id,
         );
 
         match registry.run_component(ctx, interaction, app, caps, me).await {
