@@ -1,0 +1,21 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT line AS \"line!\" FROM (\n               SELECT 'log ' || l::text AS line FROM activity_log l\n               UNION ALL SELECT 'day ' || d::text FROM activity_days d\n               UNION ALL SELECT 'value ' || v::text FROM stat_values v\n           ) lines ORDER BY line",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "line!",
+        "type_info": "Text",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "15c7bdc2d37f604571d4d13c5f252ea06535d919d7d9ad985265b7c4c72c023c"
+}

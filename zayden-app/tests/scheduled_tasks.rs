@@ -1,6 +1,6 @@
 use jiff::{SignedDuration, Timestamp};
 use serde_json::json;
-use sqlx::PgPool;
+use sqlx::{PgConnection, PgPool};
 use zayden_app::applications::{ApplicationStore, NewApplication, Slot};
 use zayden_app::tasks::{NewTask, ScheduledTasks, Task};
 
@@ -218,15 +218,21 @@ async fn next_due_is_the_earliest_unclaimed(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "schema::MIGRATOR")]
-async fn purge_unclaimed_spares_claimed_fresh_and_other_kinds(pool: PgPool) {
-    ScheduledTasks::replace(&pool, APP, "claimed", &[new_task(
-        "platform.post",
-        "claimed",
-        ago(3),
-    )])
+async fn purge_abandoned_spares_recent_claims_fresh_and_other_kinds(pool: PgPool) {
+    ScheduledTasks::replace(&pool, APP, "claimed:", &[
+        new_task("platform.post", "claimed:new", ago(3)),
+        new_task("platform.post", "claimed:old", ago(3)),
+    ])
     .await
     .unwrap();
     ScheduledTasks::claim_due(&pool, APP, &["platform.post"], 10).await.unwrap();
+    sqlx::query!(
+        "UPDATE scheduled_tasks SET claimed_at = now() - interval '2 hours'
+         WHERE key = 'claimed:old'"
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
     ScheduledTasks::replace(&pool, APP, "t:", &[
         new_task("platform.post", "t:old", ago(3)),
         new_task("platform.post", "t:fresh", Timestamp::now()),
@@ -235,7 +241,7 @@ async fn purge_unclaimed_spares_claimed_fresh_and_other_kinds(pool: PgPool) {
     .await
     .unwrap();
 
-    let purged = ScheduledTasks::purge_unclaimed(
+    let purged = ScheduledTasks::purge_abandoned(
         &pool,
         &["platform.post", "platform.dm"],
         SignedDuration::from_hours(1),
@@ -243,8 +249,8 @@ async fn purge_unclaimed_spares_claimed_fresh_and_other_kinds(pool: PgPool) {
     .await
     .unwrap();
 
-    assert_eq!(purged, 1);
-    assert_eq!(keys(&pool).await, ["claimed", "t:fresh", "t:lfg"]);
+    assert_eq!(purged, 2);
+    assert_eq!(keys(&pool).await, ["claimed:new", "t:fresh", "t:lfg"]);
 }
 
 #[expect(
@@ -359,6 +365,66 @@ async fn upsert_for_guild_rearms_a_running_task(pool: PgPool) {
     assert!(close(row.run_at, soon));
     assert!(!ScheduledTasks::complete(&pool, &claimed[0]).await.unwrap());
     assert_eq!(keys(&pool).await, ["g"]);
+}
+
+#[expect(
+    clippy::expect_used,
+    reason = "a free helper sits outside the #[test] items clippy.toml exempts"
+)]
+async fn ensure_for_guild(
+    conn: &mut PgConnection,
+    slot: Slot,
+    tasks: &[NewTask],
+) -> u64 {
+    ScheduledTasks::ensure_for_guild(conn, GUILD, slot, tasks)
+        .await
+        .expect("the tasks are queued")
+}
+
+#[sqlx::test(migrator = "schema::MIGRATOR")]
+async fn ensure_for_guild_queues_once_for_the_serving_application(pool: PgPool) {
+    register_default(&pool).await;
+    let mut conn = pool.acquire().await.unwrap();
+    let first = ahead(1);
+    let tasks = [new_task("k", "g:1", first), new_task("k", "g:2", ahead(2))];
+
+    assert_eq!(ensure_for_guild(&mut conn, Slot::Maria, &tasks).await, 0);
+    assert_eq!(ensure_for_guild(&mut conn, Slot::Zayden, &[]).await, 0);
+    assert_eq!(keys(&pool).await, Vec::<String>::new());
+
+    assert_eq!(ensure_for_guild(&mut conn, Slot::Zayden, &tasks[..1]).await, 1);
+    let again = [new_task("k", "g:1", ahead(9)), tasks[1].clone()];
+    assert_eq!(ensure_for_guild(&mut conn, Slot::Zayden, &again).await, 1);
+
+    let claimed = ScheduledTasks::claim_due(&pool, APP, &["k"], 10).await.unwrap();
+    assert_eq!(claimed, Vec::<Task>::new(), "nothing is due yet");
+    let rows = sqlx::query!(
+        r#"SELECT application_id, key, payload,
+                  run_at AS "run_at!: jiff_sqlx::Timestamp"
+           FROM scheduled_tasks ORDER BY key"#
+    )
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        rows.iter()
+            .map(|row| (row.application_id, row.key.as_str(), &row.payload))
+            .collect::<Vec<_>>(),
+        [(APP, "g:1", &tasks[0].payload), (APP, "g:2", &tasks[1].payload)]
+    );
+    assert!(close(rows[0].run_at.to_jiff(), first));
+}
+
+#[sqlx::test(migrator = "schema::MIGRATOR")]
+async fn ensure_for_guild_is_undone_by_a_rollback(pool: PgPool) {
+    register_default(&pool).await;
+    let mut tx = pool.begin().await.unwrap();
+
+    let tasks = [new_task("k", "g", ahead(1))];
+    assert_eq!(ensure_for_guild(&mut tx, Slot::Zayden, &tasks).await, 1);
+    tx.rollback().await.unwrap();
+
+    assert_eq!(keys(&pool).await, Vec::<String>::new());
 }
 
 #[test]

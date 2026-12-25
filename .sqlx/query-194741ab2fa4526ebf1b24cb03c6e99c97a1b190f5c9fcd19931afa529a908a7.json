@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM stat_values WHERE stat = $1 AND period = 'all'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "194741ab2fa4526ebf1b24cb03c6e99c97a1b190f5c9fcd19931afa529a908a7"
+}

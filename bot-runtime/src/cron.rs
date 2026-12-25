@@ -9,8 +9,8 @@ use tokio::sync::RwLock;
 use tokio::time::sleep;
 use tracing::{Instrument, debug, error, info, info_span};
 use zayden_app::entitlement::EntitlementService;
-use zayden_app::receipts;
 use zayden_app::tasks::{PLATFORM_STALE_AFTER, ScheduledTasks};
+use zayden_app::{ledger, receipts};
 use zayden_core::{
     CronJob,
     CronResult,
@@ -57,7 +57,7 @@ impl PlatformTaskGc {
             job.set_action(move |_cx| {
                 let db = db.clone();
                 async move {
-                    match ScheduledTasks::purge_unclaimed(
+                    match ScheduledTasks::purge_abandoned(
                         &db,
                         &[POST_TASK, DM_TASK],
                         PLATFORM_STALE_AFTER,
@@ -79,6 +79,15 @@ impl PlatformTaskGc {
                         Ok(_) => {},
                         Err(e) => {
                             error!(error = ?e, "activity receipt gc failed");
+                        },
+                    }
+                    match ledger::purge(&db, ledger::KEEP).await {
+                        Ok(n) if n > 0 => {
+                            info!(purged = n, "activity log gc completed");
+                        },
+                        Ok(_) => {},
+                        Err(e) => {
+                            error!(error = ?e, "activity log gc failed");
                         },
                     }
                 }

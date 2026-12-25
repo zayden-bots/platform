@@ -144,6 +144,12 @@ pub trait Module: Send + Sync + 'static {
         &[]
     }
 
+    /// Kinds from `task_kinds` that run again, up to `MAX_ATTEMPTS` times in all,
+    /// when they fail, panic or time out. They have to be safe to repeat.
+    fn retried_kinds(&self) -> &'static [&'static str] {
+        &[]
+    }
+
     async fn run_task(
         &self,
         _cx: &TaskCtx<'_>,

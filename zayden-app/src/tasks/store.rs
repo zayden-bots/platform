@@ -117,6 +117,53 @@ impl ScheduledTasks {
         Ok(result.rows_affected() == 1)
     }
 
+    /// Queues tasks for the bot that serves the guild; a task already queued stays
+    /// as it is.
+    #[expect(
+        trivial_casts,
+        reason = "not a cast: `as T` is sqlx's bind-param type-override syntax, required because TIMESTAMPTZ has no built-in jiff mapping"
+    )]
+    pub async fn ensure_for_guild(
+        conn: &mut PgConnection,
+        guild_id: i64,
+        slot: Slot,
+        tasks: &[NewTask],
+    ) -> sqlx::Result<u64> {
+        if tasks.is_empty() {
+            return Ok(0);
+        }
+
+        let kinds: Vec<String> =
+            tasks.iter().map(|task| task.kind.to_owned()).collect();
+        let keys: Vec<String> = tasks.iter().map(|task| task.key.clone()).collect();
+        let run_ats: Vec<jiff_sqlx::Timestamp> =
+            tasks.iter().map(|task| task.run_at.to_sqlx()).collect();
+        let payloads: Vec<serde_json::Value> =
+            tasks.iter().map(|task| task.payload.clone()).collect();
+
+        // MATERIALIZED, or the planner copies the call into each reference.
+        let result = sqlx::query!(
+            "WITH s AS MATERIALIZED (SELECT serving_application($1, $2) AS application_id)
+             INSERT INTO scheduled_tasks (application_id, kind, key, run_at, payload)
+             SELECT s.application_id, t.kind, t.key, t.run_at, t.payload
+             FROM s
+             CROSS JOIN UNNEST($3::text[], $4::text[], $5::timestamptz[], $6::jsonb[])
+                 AS t (kind, key, run_at, payload)
+             WHERE s.application_id IS NOT NULL
+             ON CONFLICT (application_id, kind, key) DO NOTHING",
+            guild_id,
+            slot.as_str(),
+            &kinds,
+            &keys,
+            &run_ats as &[jiff_sqlx::Timestamp],
+            &payloads
+        )
+        .execute(conn)
+        .await?;
+
+        Ok(result.rows_affected())
+    }
+
     pub async fn cancel(
         pool: &PgPool,
         application_id: i64,
@@ -134,7 +181,8 @@ impl ScheduledTasks {
         Ok(result.rows_affected())
     }
 
-    pub async fn purge_unclaimed(
+    /// Drops overdue tasks that are unclaimed, or claimed too long ago to still run.
+    pub async fn purge_abandoned(
         pool: &PgPool,
         kinds: &[&str],
         older_than: SignedDuration,
@@ -144,8 +192,10 @@ impl ScheduledTasks {
 
         let result = sqlx::query!(
             "DELETE FROM scheduled_tasks
-             WHERE kind = ANY($1) AND claimed_at IS NULL
-               AND run_at < now() - make_interval(secs => $2)",
+             WHERE kind = ANY($1)
+               AND run_at < now() - make_interval(secs => $2)
+               AND (claimed_at IS NULL
+                    OR claimed_at < now() - make_interval(secs => $2))",
             &kinds,
             older_than.as_secs_f64()
         )

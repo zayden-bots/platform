@@ -1,0 +1,19 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH s AS MATERIALIZED (SELECT serving_application($1, $2) AS application_id)\n             INSERT INTO scheduled_tasks (application_id, kind, key, run_at, payload)\n             SELECT s.application_id, t.kind, t.key, t.run_at, t.payload\n             FROM s\n             CROSS JOIN UNNEST($3::text[], $4::text[], $5::timestamptz[], $6::jsonb[])\n                 AS t (kind, key, run_at, payload)\n             WHERE s.application_id IS NOT NULL\n             ON CONFLICT (application_id, kind, key) DO NOTHING",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Text",
+        "TextArray",
+        "TextArray",
+        "TimestamptzArray",
+        "JsonbArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "f771e5be46d77fdd8592706bdcb7b1e2306460cce833a02504bf267be1122854"
+}

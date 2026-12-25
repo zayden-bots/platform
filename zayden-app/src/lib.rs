@@ -6,6 +6,7 @@ pub mod entitlement;
 pub mod error;
 pub mod events;
 pub mod guilds;
+pub mod ledger;
 pub mod modules;
 pub mod parents;
 pub mod presence;

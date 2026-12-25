@@ -104,6 +104,14 @@ fn task_routes(
                 return Err(BotError::DuplicateTaskKind(kind));
             }
         }
+        if let Some(kind) =
+            module.retried_kinds().iter().find(|k| !module.task_kinds().contains(k))
+        {
+            return Err(BotError::Other(format!(
+                "{} retries {kind}, which it doesn't run",
+                module.id()
+            )));
+        }
     }
     Ok(routes)
 }
@@ -181,6 +189,14 @@ impl ModuleSet {
     #[must_use]
     pub fn task_kinds(&self) -> Vec<&'static str> {
         self.modules.iter().flat_map(|module| module.task_kinds()).copied().collect()
+    }
+
+    #[must_use]
+    pub fn retries(&self, kind: &str) -> bool {
+        self.task_routes
+            .get(kind)
+            .and_then(|idx| self.modules.get(*idx))
+            .is_some_and(|module| module.retried_kinds().contains(&kind))
     }
 
     pub async fn run_task(

@@ -118,87 +118,117 @@ pub struct StatTotal {
     pub value: i64,
 }
 
-/// Adds to the all-time, week and month values at once. `guild` is `None` for a stat
-/// kept once per slot. Amounts of 0 or less are ignored.
+/// One entry per stat and user, as columns for `UNNEST`.
+pub(crate) struct Merged {
+    pub(crate) stats: Vec<String>,
+    pub(crate) users: Vec<i64>,
+    pub(crate) amounts: Vec<i64>,
+    /// The stats that keep the highest amount.
+    pub(crate) highest: Vec<String>,
+}
+
+impl Merged {
+    /// Amounts of 0 or less are left out; `None` when nothing remains.
+    pub(crate) fn of(bumps: &[Bump]) -> Option<Self> {
+        let mut merged: BTreeMap<(&'static str, i64), (StatKind, i64)> =
+            BTreeMap::new();
+        for bump in bumps.iter().filter(|bump| bump.amount > 0) {
+            merged
+                .entry((bump.stat.key, bump.user))
+                .and_modify(|(kind, amount)| {
+                    *amount = match kind {
+                        StatKind::Counter => amount.saturating_add(bump.amount),
+                        StatKind::Max => (*amount).max(bump.amount),
+                    };
+                })
+                .or_insert((bump.stat.kind, bump.amount));
+        }
+        if merged.is_empty() {
+            return None;
+        }
+
+        let mut stats = Vec::with_capacity(merged.len());
+        let mut users = Vec::with_capacity(merged.len());
+        let mut amounts = Vec::with_capacity(merged.len());
+        let mut highest = Vec::new();
+        for ((stat, user), (kind, amount)) in merged {
+            stats.push(stat.to_owned());
+            users.push(user);
+            amounts.push(amount);
+            if kind == StatKind::Max {
+                highest.push(stat.to_owned());
+            }
+        }
+        Some(Self { stats, users, amounts, highest })
+    }
+}
+
+/// Adds to the ledger and to the all-time, week and month values at once.
 pub async fn bump(
     conn: &mut PgConnection,
     slot: Slot,
     guild: Option<i64>,
+    key: &str,
     bumps: &[Bump],
 ) -> sqlx::Result<Vec<StatTotal>> {
-    bump_at(conn, slot, guild, bumps, Timestamp::now()).await
+    bump_at(conn, slot, guild, key, bumps, Timestamp::now()).await
 }
 
 #[expect(
     trivial_casts,
-    reason = "not a cast: `as T` is sqlx's bind-param type-override syntax, required because DATE has no built-in jiff mapping"
+    reason = "not a cast: `as T` is sqlx's bind-param type-override syntax, required because DATE and TIMESTAMPTZ have no built-in jiff mapping"
 )]
 pub async fn bump_at(
     conn: &mut PgConnection,
     slot: Slot,
     guild: Option<i64>,
+    key: &str,
     bumps: &[Bump],
-    now: Timestamp,
+    at: Timestamp,
 ) -> sqlx::Result<Vec<StatTotal>> {
-    let mut merged: BTreeMap<(&'static str, i64), (StatKind, i64)> = BTreeMap::new();
-    for bump in bumps.iter().filter(|bump| bump.amount > 0) {
-        merged
-            .entry((bump.stat.key, bump.user))
-            .and_modify(|(kind, amount)| {
-                *amount = match kind {
-                    StatKind::Counter => amount.saturating_add(bump.amount),
-                    StatKind::Max => (*amount).max(bump.amount),
-                };
-            })
-            .or_insert((bump.stat.kind, bump.amount));
-    }
-    if merged.is_empty() {
+    let Some(merged) = Merged::of(bumps) else {
         return Ok(Vec::new());
-    }
-
-    let mut stats = Vec::with_capacity(merged.len());
-    let mut users = Vec::with_capacity(merged.len());
-    let mut amounts = Vec::with_capacity(merged.len());
-    let mut highest = Vec::new();
-    for ((stat, user), (kind, amount)) in merged {
-        stats.push(stat.to_owned());
-        users.push(user);
-        amounts.push(amount);
-        if kind == StatKind::Max {
-            highest.push(stat.to_owned());
-        }
-    }
-    let week = StatPeriod::Week.start(now).unwrap_or(Date::MIN);
-    let month = StatPeriod::Month.start(now).unwrap_or(Date::MIN);
+    };
+    let day = at.to_zoned_datetime(TimeZone::UTC).date();
+    let week = StatPeriod::Week.start(at).unwrap_or(Date::MIN);
+    let month = StatPeriod::Month.start(at).unwrap_or(Date::MIN);
 
     let rows = sqlx::query!(
-        r#"WITH bumped AS (
-               INSERT INTO stat_values AS v
-                   (stat, slot, guild_id, user_id, period, bucket, value)
-               SELECT b.stat, $1, $2, b.user_id, p.period, p.bucket, b.amount
-               FROM UNNEST($3::text[], $4::bigint[], $5::bigint[]) AS b (stat, user_id, amount)
-               CROSS JOIN (
-                   VALUES ('all', '-infinity'::date), ('month', $7::date), ('week', $8::date)
-               ) AS p (period, bucket)
-               ORDER BY b.stat, b.user_id, p.period
+        r#"WITH logged AS (
+               INSERT INTO activity_log (guild_id, slot, user_id, stat, key, kind, amount, at)
+               SELECT $2, $1, b.user_id, b.stat, $3,
+                      CASE WHEN b.stat = ANY($8) THEN 'max' ELSE 'counter' END, b.amount, $4
+               FROM UNNEST($5::text[], $6::bigint[], $7::bigint[]) AS b (stat, user_id, amount)
+               ORDER BY b.stat, b.user_id
+               ON CONFLICT DO NOTHING
+               RETURNING stat, user_id, kind, amount
+           ), summed AS (
+               INSERT INTO activity_days AS d (guild_id, slot, stat, day, user_id, kind, value, reached_at)
+               SELECT $2, $1, stat, $9::date, user_id, kind, amount, $4 FROM logged ORDER BY stat, user_id
+               ON CONFLICT (guild_id, slot, stat, day, user_id, channel_id) DO UPDATE
+               SET value = CASE d.kind WHEN 'max' THEN GREATEST(d.value, EXCLUDED.value) ELSE d.value + EXCLUDED.value END,
+                   reached_at = CASE WHEN d.kind = 'max' AND EXCLUDED.value <= d.value THEN d.reached_at ELSE EXCLUDED.reached_at END
+           ), bumped AS (
+               INSERT INTO stat_values AS v (stat, slot, guild_id, user_id, period, bucket, value, reached_at)
+               SELECT l.stat, $1, $2, l.user_id, p.period, p.bucket, l.amount, $4
+               FROM logged l
+               CROSS JOIN (VALUES ('all', '-infinity'::date), ('month', $10::date), ('week', $11::date)) AS p (period, bucket)
+               ORDER BY l.stat, l.user_id, p.period
                ON CONFLICT (stat, slot, period, bucket, guild_id, user_id) DO UPDATE
-               SET value = CASE WHEN v.stat = ANY($6)
-                       THEN GREATEST(v.value, EXCLUDED.value)
-                       ELSE v.value + EXCLUDED.value END,
-                   reached_at = CASE WHEN v.stat = ANY($6) AND EXCLUDED.value <= v.value
-                       THEN v.reached_at
-                       ELSE EXCLUDED.reached_at END
+               SET value = CASE WHEN v.stat = ANY($8) THEN GREATEST(v.value, EXCLUDED.value) ELSE v.value + EXCLUDED.value END,
+                   reached_at = CASE WHEN v.stat = ANY($8) AND EXCLUDED.value <= v.value THEN v.reached_at ELSE EXCLUDED.reached_at END
                RETURNING v.stat, v.user_id, v.period, v.value
            )
-           SELECT stat AS "stat!", user_id AS "user_id!", value AS "value!"
-           FROM bumped WHERE period = 'all'
-           ORDER BY stat, user_id"#,
+           SELECT stat AS "stat!", user_id AS "user_id!", value AS "value!" FROM bumped WHERE period = 'all' ORDER BY stat, user_id"#,
         slot.as_str(),
         guild.unwrap_or(0),
-        &stats,
-        &users,
-        &amounts,
-        &highest,
+        key,
+        at.to_sqlx() as jiff_sqlx::Timestamp,
+        &merged.stats,
+        &merged.users,
+        &merged.amounts,
+        &merged.highest,
+        day.to_sqlx() as jiff_sqlx::Date,
         month.to_sqlx() as jiff_sqlx::Date,
         week.to_sqlx() as jiff_sqlx::Date
     )

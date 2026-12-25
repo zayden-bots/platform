@@ -1,0 +1,21 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT min(day) + 1 AS \"day: jiff_sqlx::Date\"\n           FROM activity_days WHERE day > '-infinity'",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "day: jiff_sqlx::Date",
+        "type_info": "Date",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "1e89c8722fb482b106135ed3173bd39e412436d80965746c3d887aed35ab3699"
+}

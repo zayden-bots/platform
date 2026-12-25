@@ -1,0 +1,21 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT concat_ws(' ', stat, period, bucket, value, reached_at) AS \"line!\"\n           FROM stat_values ORDER BY stat, period, bucket",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "line!",
+        "type_info": "Text",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "0a08c780d9c5e9eb19b5e8908635585d82b5db89cbc34e03c812c0b9d195c865"
+}

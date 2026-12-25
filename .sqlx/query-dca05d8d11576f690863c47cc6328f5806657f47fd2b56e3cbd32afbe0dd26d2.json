@@ -1,0 +1,30 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH first AS (\n             SELECT min(day) + 1 AS day FROM activity_days WHERE day > '-infinity'\n         ), expected AS (\n             SELECT d.stat, d.slot, d.guild_id, d.user_id, p.period, p.bucket,\n                    CASE d.kind WHEN 'max' THEN max(d.value) ELSE sum(d.value)::bigint END AS value,\n                    CASE d.kind WHEN 'max' THEN (array_agg(d.reached_at ORDER BY d.value DESC, d.reached_at))[1]\n                        ELSE max(d.reached_at) END AS reached_at\n             FROM activity_days d\n             CROSS JOIN LATERAL (\n                 VALUES ('all', '-infinity'::date),\n                        ('month', CASE WHEN isfinite(d.day) THEN date_trunc('month', d.day)::date END),\n                        ('week', CASE WHEN isfinite(d.day) THEN date_trunc('week', d.day)::date END)\n             ) AS p (period, bucket)\n             WHERE d.stat <> ALL($1)\n               AND (p.period = 'all' OR p.bucket >= (SELECT day FROM first))\n             GROUP BY d.stat, d.slot, d.guild_id, d.user_id, d.kind, p.period, p.bucket\n         ), extra AS (\n             DELETE FROM stat_values v\n             WHERE (v.period = 'all' OR v.bucket >= (SELECT day FROM first))\n               AND NOT EXISTS (\n                   SELECT FROM expected e\n                   WHERE (e.stat, e.slot, e.period, e.bucket, e.guild_id, e.user_id)\n                       = (v.stat, v.slot, v.period, v.bucket, v.guild_id, v.user_id)\n               )\n             RETURNING 1\n         ), fixed AS (\n             INSERT INTO stat_values AS v (stat, slot, guild_id, user_id, period, bucket, value, reached_at)\n             SELECT stat, slot, guild_id, user_id, period, bucket, value, reached_at FROM expected\n             ON CONFLICT (stat, slot, period, bucket, guild_id, user_id) DO UPDATE\n             SET value = EXCLUDED.value, reached_at = EXCLUDED.reached_at\n             WHERE v.value <> EXCLUDED.value\n             RETURNING 1\n         )\n         SELECT (SELECT count(*) FROM extra) AS extra, (SELECT count(*) FROM fixed) AS fixed",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "extra",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "fixed",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "TextArray"
+      ]
+    },
+    "nullable": [
+      null,
+      null
+    ]
+  },
+  "hash": "dca05d8d11576f690863c47cc6328f5806657f47fd2b56e3cbd32afbe0dd26d2"
+}

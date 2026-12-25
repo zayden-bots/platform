@@ -6,6 +6,8 @@ use jiff::{SignedDuration, Timestamp};
 use serenity::all::{Context, GuildId, UserId};
 use tokio::sync::broadcast::error::RecvError;
 use tokio::sync::broadcast::{self};
+use tokio::task::JoinError;
+use tokio::time::error::Elapsed;
 use tracing::{error, warn};
 use zayden_app::events::AppEvent;
 use zayden_app::role_grants::{self, ROLE_TASK, RolePayload};
@@ -25,6 +27,10 @@ use zayden_core::{
 };
 
 use crate::modules::ModuleSet;
+
+/// What a spawned task ended with; `None` when no module runs its kind.
+pub type Ended =
+    Result<Result<Option<Result<(), HandlerError>>, Elapsed>, JoinError>;
 
 const BATCH: i64 = 25;
 const IDLE: Duration = Duration::from_secs(60);
@@ -111,47 +117,35 @@ async fn poll(
         (task, handle)
     });
 
-    join_all(
-        spawned.map(|(task, handle)| async move {
-            match handle.await {
-                Ok(Ok(Some(Ok(())))) => {},
-                Ok(Ok(Some(Err(e)))) => {
-                    error!(
-                        kind = task.kind,
-                        key = task.key,
-                        error = ?e,
-                        "scheduled task failed",
-                    );
-                },
-                Ok(Ok(None)) => {
-                    error!(
-                        kind = task.kind,
-                        key = task.key,
-                        "no module runs this scheduled task kind",
-                    );
-                },
-                Ok(Err(_)) => {
-                    error!(
-                        kind = task.kind,
-                        key = task.key,
-                        "scheduled task timed out",
-                    );
-                },
-                Err(e) => {
-                    error!(
-                        kind = task.kind,
-                        key = task.key,
-                        error = ?e,
-                        "scheduled task panicked",
-                    );
-                },
-            }
+    join_all(spawned.map(|(task, handle)| async move {
+        let failed = failed(&task, handle.await);
+        // A claim left in place is picked up by `release_stale`.
+        if !(failed && modules.retries(&task.kind)) {
             complete(app, &task).await;
-        }),
-    )
+        }
+    }))
     .await;
 
     Ok(full)
+}
+
+/// Logs a task that didn't succeed. A kind nobody runs is no failure: trying again
+/// can't help.
+pub fn failed(task: &Task, ended: Ended) -> bool {
+    let (kind, key) = (&task.kind, &task.key);
+    match ended {
+        Ok(Ok(Some(Ok(())))) => return false,
+        Ok(Ok(None)) => {
+            error!(kind, key, "no module runs this scheduled task kind");
+            return false;
+        },
+        Ok(Ok(Some(Err(e)))) => {
+            error!(kind, key, error = ?e, "scheduled task failed");
+        },
+        Ok(Err(_)) => error!(kind, key, "scheduled task timed out"),
+        Err(e) => error!(kind, key, error = ?e, "scheduled task panicked"),
+    }
+    true
 }
 
 async fn run_platform(ctx: &Context, task: &Task) -> Result<(), HandlerError> {

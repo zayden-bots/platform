@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE stat_values SET value = value + 5, reached_at = now()\n         WHERE stat = $1 AND period = 'all'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "55cc5fad55c639dbdf99ae51f946d89b257ce8227ca13d584b705b73850fbcaf"
+}

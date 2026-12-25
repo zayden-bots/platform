@@ -1,7 +1,10 @@
+use std::sync::atomic::{AtomicU64, Ordering};
+
 use jiff::Timestamp;
 use jiff::civil::{Date, date};
 use sqlx::PgPool;
 use zayden_app::applications::Slot;
+use zayden_app::ledger;
 use zayden_app::stats::{self, Bump, StatDef, StatPeriod, StatQuery, StatTotal};
 
 const GUILD: i64 = 10;
@@ -10,6 +13,12 @@ const USER: i64 = 100;
 const WINS: StatDef = StatDef::counter("game.wins");
 const DRAWS: StatDef = StatDef::counter("game.draws");
 const BEST: StatDef = StatDef::max("game.best");
+
+static NEXT_KEY: AtomicU64 = AtomicU64::new(0);
+
+fn key() -> String {
+    format!("test:{}", NEXT_KEY.fetch_add(1, Ordering::Relaxed))
+}
 
 const fn of(user: i64, stat: StatDef, amount: i64) -> Bump {
     Bump { user, stat, amount }
@@ -33,7 +42,7 @@ const fn query(
 )]
 async fn bump(pool: &PgPool, bumps: &[Bump]) -> Vec<StatTotal> {
     let mut conn = pool.acquire().await.expect("a connection");
-    stats::bump(&mut conn, Slot::Zayden, Some(GUILD), bumps)
+    stats::bump(&mut conn, Slot::Zayden, Some(GUILD), &key(), bumps)
         .await
         .expect("the bump runs")
 }
@@ -44,7 +53,7 @@ async fn bump(pool: &PgPool, bumps: &[Bump]) -> Vec<StatTotal> {
 )]
 async fn bump_at(pool: &PgPool, bumps: &[Bump], time: &str) -> Vec<StatTotal> {
     let mut conn = pool.acquire().await.expect("a connection");
-    stats::bump_at(&mut conn, Slot::Zayden, Some(GUILD), bumps, at(time))
+    stats::bump_at(&mut conn, Slot::Zayden, Some(GUILD), &key(), bumps, at(time))
         .await
         .expect("the bump runs")
 }
@@ -75,7 +84,6 @@ async fn week_and_month_stay_apart_when_they_start_on_the_same_day(pool: PgPool)
 
 #[sqlx::test(migrator = "schema::MIGRATOR")]
 async fn max_stats_keep_the_highest(pool: PgPool) {
-    let time = "2026-06-03T12:00:00Z";
     let rows = async || {
         sqlx::query!(
             r#"SELECT period, value,
@@ -90,11 +98,11 @@ async fn max_stats_keep_the_highest(pool: PgPool) {
         .collect::<Vec<_>>()
     };
 
-    bump_at(&pool, &[of(USER, BEST, 5)], time).await;
+    bump_at(&pool, &[of(USER, BEST, 5)], "2026-06-03T12:00:00Z").await;
     let after_five = rows().await;
-    bump_at(&pool, &[of(USER, BEST, 9)], time).await;
+    bump_at(&pool, &[of(USER, BEST, 9)], "2026-06-03T13:00:00Z").await;
     let after_nine = rows().await;
-    let totals = bump_at(&pool, &[of(USER, BEST, 3)], time).await;
+    let totals = bump_at(&pool, &[of(USER, BEST, 3)], "2026-06-03T14:00:00Z").await;
     let after_three = rows().await;
 
     assert_eq!(totals, [StatTotal {
@@ -198,7 +206,7 @@ async fn several_counters_sum_and_guilds_filter(pool: PgPool) {
         (Slot::Zayden, OTHER_GUILD, vec![of(USER, WINS, 4)]),
         (Slot::Maria, GUILD, vec![of(USER, WINS, 100)]),
     ] {
-        stats::bump(&mut conn, slot, Some(guild), &bumps).await.unwrap();
+        stats::bump(&mut conn, slot, Some(guild), &key(), &bumps).await.unwrap();
     }
 
     for (guild, expected) in [(Some(GUILD), 3), (Some(OTHER_GUILD), 4), (None, 7)] {
@@ -251,7 +259,8 @@ async fn at_least_pages_by_user(pool: PgPool) {
     ])
     .await;
     let mut conn = pool.acquire().await.unwrap();
-    stats::bump(&mut conn, Slot::Zayden, Some(OTHER_GUILD), &[of(7, WINS, 50)])
+    let other = [of(7, WINS, 50)];
+    stats::bump(&mut conn, Slot::Zayden, Some(OTHER_GUILD), &key(), &other)
         .await
         .unwrap();
 
@@ -264,6 +273,98 @@ async fn at_least_pages_by_user(pool: PgPool) {
                 .unwrap();
         assert_eq!(found, expected, "after {after}");
     }
+}
+
+#[expect(
+    clippy::expect_used,
+    reason = "a free helper sits outside the #[test] items clippy.toml exempts"
+)]
+async fn stored_rows(pool: &PgPool) -> Vec<String> {
+    sqlx::query_scalar!(
+        r#"SELECT line AS "line!" FROM (
+               SELECT 'log ' || l::text AS line FROM activity_log l
+               UNION ALL SELECT 'day ' || d::text FROM activity_days d
+               UNION ALL SELECT 'value ' || v::text FROM stat_values v
+           ) lines ORDER BY line"#
+    )
+    .fetch_all(pool)
+    .await
+    .expect("the rows are read")
+}
+
+#[sqlx::test(migrator = "schema::MIGRATOR")]
+async fn a_repeated_key_counts_once(pool: PgPool) {
+    let mut conn = pool.acquire().await.unwrap();
+    let guild = Some(GUILD);
+    let first = stats::bump_at(
+        &mut conn,
+        Slot::Zayden,
+        guild,
+        "game:1",
+        &[of(USER, WINS, 3)],
+        at("2026-06-01T12:00:00Z"),
+    )
+    .await
+    .unwrap();
+    assert_eq!(first.len(), 1);
+    let before = stored_rows(&pool).await;
+    assert_eq!(before.len(), 5, "one log row, one day and three periods");
+
+    let again = stats::bump_at(
+        &mut conn,
+        Slot::Zayden,
+        guild,
+        "game:1",
+        &[of(USER, WINS, 4)],
+        at("2026-06-02T12:00:00Z"),
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(again, Vec::<StatTotal>::new());
+    assert_eq!(stored_rows(&pool).await, before);
+}
+
+#[sqlx::test(migrator = "schema::MIGRATOR")]
+async fn the_same_key_counts_in_two_guilds(pool: PgPool) {
+    let mut conn = pool.acquire().await.unwrap();
+
+    for guild in [GUILD, OTHER_GUILD] {
+        let totals =
+            stats::bump(&mut conn, Slot::Zayden, Some(guild), "game:1", &[of(
+                USER, WINS, 3,
+            )])
+            .await
+            .unwrap();
+
+        assert_eq!(
+            totals,
+            [StatTotal { user: USER, stat: WINS.key.to_owned(), value: 3 }],
+            "guild {guild}"
+        );
+    }
+}
+
+#[sqlx::test(migrator = "schema::MIGRATOR")]
+async fn the_ledger_agrees_with_the_values(pool: PgPool) {
+    for (time, wins, best) in [
+        ("2026-05-20T12:00:00Z", 1, 4),
+        ("2026-06-28T23:59:59Z", 2, 9),
+        ("2026-06-29T00:00:00Z", 3, 7),
+        ("2026-06-30T23:59:59Z", 4, 9),
+        ("2026-07-01T00:00:00Z", 5, 2),
+        ("2026-07-01T00:00:01Z", 6, 8),
+    ] {
+        bump_at(&pool, &[of(USER, WINS, wins), of(USER, BEST, best)], time).await;
+    }
+    for (stat, total) in [(WINS, 21), (BEST, 9)] {
+        let stats = [stat];
+        let q = query(&stats, StatPeriod::All, None);
+        assert_eq!(read(&pool, &q, &[USER]).await, [(USER, total)], "{stat:?}");
+    }
+
+    let mut tx = pool.begin().await.unwrap();
+    assert_eq!(ledger::rebuild_stat_values(&mut tx, &[]).await.unwrap(), 0);
 }
 
 #[test]
