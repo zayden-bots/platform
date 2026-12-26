@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "\n            INSERT INTO honeypot_settings\n                (guild_id, channel_id, exempt_admins, exempt_role_id,\n                 purge_seconds)\n            VALUES ($1, $2, $3, $4, $5)\n            ON CONFLICT (guild_id) DO UPDATE SET\n                channel_id = EXCLUDED.channel_id,\n                exempt_admins = EXCLUDED.exempt_admins,\n                exempt_role_id = EXCLUDED.exempt_role_id,\n                purge_seconds = EXCLUDED.purge_seconds,\n                updated_at = now()\n            RETURNING guild_id, channel_id, exempt_admins, exempt_role_id,\n                      purge_seconds\n            ",
+  "query": "\n            SELECT guild_id, channel_id, exempt_admins, exempt_role_id,\n                   purge_seconds, points\n            FROM honeypot_settings\n            WHERE guild_id = $1\n            ",
   "describe": {
     "columns": [
       {
@@ -57,15 +57,22 @@
             "name": "purge_seconds"
           }
         }
+      },
+      {
+        "ordinal": 5,
+        "name": "points",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "honeypot_settings",
+            "name": "points"
+          }
+        }
       }
     ],
     "parameters": {
       "Left": [
-        "Int8",
-        "Int8",
-        "Bool",
-        "Int8",
-        "Int4"
+        "Int8"
       ]
     },
     "nullable": [
@@ -73,8 +80,9 @@
       true,
       false,
       true,
+      false,
       false
     ]
   },
-  "hash": "5a8d29e3889d3099b630f91cf76a016594e74cfea7761c74babe6783e24924bd"
+  "hash": "92c2d91401364fcfb7cde82467789f5824f61a1dae105263fa85cab54ad8c743"
 }

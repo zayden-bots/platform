@@ -9,10 +9,14 @@ pub struct HoneypotSettingsRow {
     pub exempt_admins: bool,
     pub exempt_role_id: Option<i64>,
     pub purge_seconds: i32,
+    /// Infraction points per hit.
+    pub points: i32,
 }
 
 impl HoneypotSettingsRow {
+    pub const DEFAULT_POINTS: i32 = 2;
     pub const DEFAULT_PURGE_SECONDS: i32 = 24 * 60 * 60;
+    pub const MAX_POINTS: i32 = 5;
     pub const MAX_PURGE_SECONDS: i32 = 7 * 24 * 60 * 60;
 
     #[must_use]
@@ -22,6 +26,15 @@ impl HoneypotSettingsRow {
             .parse::<i32>()
             .unwrap_or(Self::DEFAULT_PURGE_SECONDS)
             .clamp(0, Self::MAX_PURGE_SECONDS)
+    }
+
+    #[must_use]
+    pub fn parse_points(input: &str) -> i32 {
+        input
+            .trim()
+            .parse::<i32>()
+            .unwrap_or(Self::DEFAULT_POINTS)
+            .clamp(0, Self::MAX_POINTS)
     }
 
     #[must_use]
@@ -41,6 +54,7 @@ impl SettingsRow for HoneypotSettingsRow {
             exempt_admins: false,
             exempt_role_id: None,
             purge_seconds: Self::DEFAULT_PURGE_SECONDS,
+            points: Self::DEFAULT_POINTS,
         }
     }
 
@@ -52,7 +66,7 @@ impl SettingsRow for HoneypotSettingsRow {
             Self,
             r#"
             SELECT guild_id, channel_id, exempt_admins, exempt_role_id,
-                   purge_seconds
+                   purge_seconds, points
             FROM honeypot_settings
             WHERE guild_id = $1
             "#,
@@ -68,22 +82,24 @@ impl SettingsRow for HoneypotSettingsRow {
             r#"
             INSERT INTO honeypot_settings
                 (guild_id, channel_id, exempt_admins, exempt_role_id,
-                 purge_seconds)
-            VALUES ($1, $2, $3, $4, $5)
+                 purge_seconds, points)
+            VALUES ($1, $2, $3, $4, $5, $6)
             ON CONFLICT (guild_id) DO UPDATE SET
                 channel_id = EXCLUDED.channel_id,
                 exempt_admins = EXCLUDED.exempt_admins,
                 exempt_role_id = EXCLUDED.exempt_role_id,
                 purge_seconds = EXCLUDED.purge_seconds,
+                points = EXCLUDED.points,
                 updated_at = now()
             RETURNING guild_id, channel_id, exempt_admins, exempt_role_id,
-                      purge_seconds
+                      purge_seconds, points
             "#,
             self.guild_id,
             self.channel_id,
             self.exempt_admins,
             self.exempt_role_id,
-            self.purge_seconds
+            self.purge_seconds,
+            self.points
         )
         .fetch_one(pool)
         .await
