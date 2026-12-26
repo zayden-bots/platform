@@ -79,7 +79,8 @@ impl EventHandler for Handler {
             | Event::MessageDelete(_)
             | Event::MessageUpdate(_)
             | Event::ChannelDelete(_)
-            | Event::TypingStart(_) => Some(event),
+            | Event::TypingStart(_)
+            | Event::GuildAuditLogEntryCreate(_) => Some(event),
             Event::CommandPermissionsUpdate(_)
             | Event::AutoModRuleCreate(_)
             | Event::AutoModRuleUpdate(_)
@@ -88,7 +89,6 @@ impl EventHandler for Handler {
             | Event::ChannelCreate(_)
             | Event::ChannelPinsUpdate(_)
             | Event::ChannelUpdate(_)
-            | Event::GuildAuditLogEntryCreate(_)
             | Event::GuildBanAdd(_)
             | Event::GuildBanRemove(_)
             | Event::GuildEmojisUpdate(_)

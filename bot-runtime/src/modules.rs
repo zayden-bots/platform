@@ -141,14 +141,19 @@ impl ModuleSet {
         self.modules.iter().map(|m| m.id().to_owned()).collect()
     }
 
-    /// Typing events arrive for every channel, so only bots that use them ask.
+    /// Typing and audit log events are frequent, so only bots that use them ask.
     #[must_use]
     pub fn intents(&self) -> GatewayIntents {
-        if self.routes.contains_key(&EventKind::TypingStart) {
-            BASE_INTENTS | GatewayIntents::GUILD_MESSAGE_TYPING
-        } else {
-            BASE_INTENTS
+        let mut intents = BASE_INTENTS;
+        for (kind, intent) in [
+            (EventKind::TypingStart, GatewayIntents::GUILD_MESSAGE_TYPING),
+            (EventKind::AuditLogEntry, GatewayIntents::GUILD_MODERATION),
+        ] {
+            if self.routes.contains_key(&kind) {
+                intents |= intent;
+            }
         }
+        intents
     }
 
     pub fn register_all(

@@ -1,0 +1,41 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            INSERT INTO moderation_settings (guild_id, reset_lifted_bans)\n            VALUES ($1, $2)\n            ON CONFLICT (guild_id) DO UPDATE SET\n                reset_lifted_bans = EXCLUDED.reset_lifted_bans,\n                updated_at = now()\n            RETURNING guild_id, reset_lifted_bans\n            ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "guild_id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "moderation_settings",
+            "name": "guild_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "reset_lifted_bans",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "moderation_settings",
+            "name": "reset_lifted_bans"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Bool"
+      ]
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "46b6b42eebce4f40d3ebdf12a96b24b3d150224502d3ce70e2816d0e5ee6c79d"
+}

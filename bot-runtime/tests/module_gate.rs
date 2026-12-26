@@ -21,7 +21,7 @@ const GATED: [EventKind; 6] = [
     EventKind::PresenceUpdate,
 ];
 
-const UNGATED: [EventKind; 9] = [
+const UNGATED: [EventKind; 10] = [
     EventKind::GuildCreate,
     EventKind::GuildMemberAddition,
     EventKind::GuildMemberRemoval,
@@ -31,6 +31,7 @@ const UNGATED: [EventKind; 9] = [
     EventKind::ThreadCreate,
     EventKind::ThreadDelete,
     EventKind::ChannelDelete,
+    EventKind::AuditLogEntry,
 ];
 
 fn config() -> BotConfig {

@@ -25,11 +25,15 @@ fn intents(events: &'static [EventKind]) -> Result<GatewayIntents, BotError> {
 }
 
 #[test]
-fn typing_is_requested_only_by_a_module_that_listens() {
+fn frequent_events_are_requested_only_by_a_module_that_listens() {
     let without = intents(&[EventKind::Message]).unwrap();
-    let with = intents(&[EventKind::Message, EventKind::TypingStart]).unwrap();
-
-    assert!(!without.contains(GatewayIntents::GUILD_MESSAGE_TYPING));
-    assert_eq!(with, without | GatewayIntents::GUILD_MESSAGE_TYPING);
     assert!(without.contains(GatewayIntents::MESSAGE_CONTENT));
+
+    let typing = intents(&[EventKind::Message, EventKind::TypingStart]).unwrap();
+    assert!(!without.contains(GatewayIntents::GUILD_MESSAGE_TYPING));
+    assert_eq!(typing, without | GatewayIntents::GUILD_MESSAGE_TYPING);
+
+    let audit = intents(&[EventKind::Message, EventKind::AuditLogEntry]).unwrap();
+    assert!(!without.contains(GatewayIntents::GUILD_MODERATION));
+    assert_eq!(audit, without | GatewayIntents::GUILD_MODERATION);
 }
