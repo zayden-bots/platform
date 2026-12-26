@@ -10,7 +10,7 @@ use tokio::time::sleep;
 use tracing::{Instrument, debug, error, info, info_span};
 use zayden_app::entitlement::EntitlementService;
 use zayden_app::tasks::{PLATFORM_STALE_AFTER, ScheduledTasks};
-use zayden_app::{ledger, receipts};
+use zayden_app::{ledger, receipts, restrictions};
 use zayden_core::{
     CronJob,
     CronResult,
@@ -88,6 +88,15 @@ impl PlatformTaskGc {
                         Ok(_) => {},
                         Err(e) => {
                             error!(error = ?e, "activity log gc failed");
+                        },
+                    }
+                    match restrictions::purge(&db).await {
+                        Ok(n) if n > 0 => {
+                            info!(purged = n, "ended restriction gc completed");
+                        },
+                        Ok(_) => {},
+                        Err(e) => {
+                            error!(error = ?e, "ended restriction gc failed");
                         },
                     }
                 }

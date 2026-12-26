@@ -12,6 +12,7 @@ pub mod parents;
 pub mod presence;
 pub mod privacy;
 pub mod receipts;
+pub mod restrictions;
 pub mod role_grants;
 pub mod services;
 pub mod serving;

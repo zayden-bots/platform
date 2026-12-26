@@ -1,0 +1,19 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO member_restrictions\n             (guild_id, user_id, action, restricted_by, reason, expires_at)\n         VALUES ($1, $2, $3, $4, $5, $6)\n         ON CONFLICT (guild_id, user_id, action) DO UPDATE\n         SET restricted_by = EXCLUDED.restricted_by, reason = EXCLUDED.reason,\n             created_at = now(), expires_at = EXCLUDED.expires_at",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int8",
+        "Text",
+        "Int8",
+        "Text",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "a556f9e40f523e34927fbd9139a81e8a6301c4a5d739ef5312f5b8bcf080ca77"
+}
