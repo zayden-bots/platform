@@ -7,6 +7,7 @@ pub struct TempVoiceSettingsRow {
     pub guild_id: i64,
     pub temp_voice_category: Option<i64>,
     pub temp_voice_creator_channel: Option<i64>,
+    pub persistent_role_ids: Vec<i64>,
 }
 
 impl SettingsRow for TempVoiceSettingsRow {
@@ -17,6 +18,7 @@ impl SettingsRow for TempVoiceSettingsRow {
             guild_id,
             temp_voice_category: None,
             temp_voice_creator_channel: None,
+            persistent_role_ids: Vec::new(),
         }
     }
 
@@ -27,7 +29,7 @@ impl SettingsRow for TempVoiceSettingsRow {
         sqlx::query_as!(
             Self,
             r#"
-            SELECT guild_id, temp_voice_category, temp_voice_creator_channel
+            SELECT guild_id, temp_voice_category, temp_voice_creator_channel, persistent_role_ids
             FROM temp_voice_settings
             WHERE guild_id = $1
             "#,
@@ -41,17 +43,19 @@ impl SettingsRow for TempVoiceSettingsRow {
         sqlx::query_as!(
             Self,
             r#"
-            INSERT INTO temp_voice_settings (guild_id, temp_voice_category, temp_voice_creator_channel)
-            VALUES ($1, $2, $3)
+            INSERT INTO temp_voice_settings (guild_id, temp_voice_category, temp_voice_creator_channel, persistent_role_ids)
+            VALUES ($1, $2, $3, $4)
             ON CONFLICT (guild_id) DO UPDATE SET
                 temp_voice_category = EXCLUDED.temp_voice_category,
                 temp_voice_creator_channel = EXCLUDED.temp_voice_creator_channel,
+                persistent_role_ids = EXCLUDED.persistent_role_ids,
                 updated_at = now()
-            RETURNING guild_id, temp_voice_category, temp_voice_creator_channel
+            RETURNING guild_id, temp_voice_category, temp_voice_creator_channel, persistent_role_ids
             "#,
             self.guild_id,
             self.temp_voice_category,
-            self.temp_voice_creator_channel
+            self.temp_voice_creator_channel,
+            &self.persistent_role_ids
         )
         .fetch_one(pool)
         .await

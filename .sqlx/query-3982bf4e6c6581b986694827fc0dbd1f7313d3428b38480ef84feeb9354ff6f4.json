@@ -1,0 +1,67 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            INSERT INTO temp_voice_settings (guild_id, temp_voice_category, temp_voice_creator_channel, persistent_role_ids)\n            VALUES ($1, $2, $3, $4)\n            ON CONFLICT (guild_id) DO UPDATE SET\n                temp_voice_category = EXCLUDED.temp_voice_category,\n                temp_voice_creator_channel = EXCLUDED.temp_voice_creator_channel,\n                persistent_role_ids = EXCLUDED.persistent_role_ids,\n                updated_at = now()\n            RETURNING guild_id, temp_voice_category, temp_voice_creator_channel, persistent_role_ids\n            ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "guild_id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "temp_voice_settings",
+            "name": "guild_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "temp_voice_category",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "temp_voice_settings",
+            "name": "temp_voice_category"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "temp_voice_creator_channel",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "temp_voice_settings",
+            "name": "temp_voice_creator_channel"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "persistent_role_ids",
+        "type_info": "Int8Array",
+        "origin": {
+          "Table": {
+            "table": "temp_voice_settings",
+            "name": "persistent_role_ids"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int8",
+        "Int8",
+        "Int8Array"
+      ]
+    },
+    "nullable": [
+      false,
+      true,
+      true,
+      false
+    ]
+  },
+  "hash": "3982bf4e6c6581b986694827fc0dbd1f7313d3428b38480ef84feeb9354ff6f4"
+}
