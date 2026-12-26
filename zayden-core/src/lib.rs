@@ -12,6 +12,7 @@ use serenity::all::{
     ResolvedValue,
     Role,
     User,
+    UserId,
 };
 use serenity::small_fixed_array::FixedArray;
 
@@ -109,6 +110,9 @@ pub use cooldown::{Cooldown, CooldownScope, CooldownSubject, Cooldowns};
 
 pub mod fragment;
 pub use fragment::{CommandFragment, GroupDef, Umbrella};
+
+pub mod guard;
+pub use guard::Guard;
 
 pub mod names;
 pub use names::display_safe;
@@ -313,6 +317,11 @@ pub fn message_metadata(
             "component not from a slash command",
         )))
     }
+}
+
+#[must_use]
+pub fn invoker(msg: &Message) -> Option<UserId> {
+    message_metadata(msg).ok().map(|metadata| metadata.user.id)
 }
 
 /// The options of a command for the log. Text only shows its length, since it can be

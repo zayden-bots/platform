@@ -75,4 +75,8 @@ impl<T: ?Sized> DispatchMap<T> {
             .find(|(p, _)| custom_id.starts_with(p.as_ref()))
             .map(|(_, v)| v)
     }
+
+    pub fn values(&self) -> impl Iterator<Item = &Arc<T>> {
+        self.exact.values().chain(self.prefix.iter().map(|(_, v)| v))
+    }
 }

@@ -42,7 +42,14 @@ use zayden_core::module::{
 };
 pub use zayden_core::registry::RegistryBuilder;
 use zayden_core::scope::{CommandMetadata, CommandScope};
-use zayden_core::{Capabilities, CooldownSubject, Cooldowns, DispatchMap, Identity};
+use zayden_core::{
+    Capabilities,
+    CooldownSubject,
+    Cooldowns,
+    DispatchMap,
+    Identity,
+    invoker,
+};
 
 const MODULE_OFF: &str = "This module is turned off for this server.";
 
@@ -400,6 +407,17 @@ impl CommandRegistry {
             return Some(Ok(()));
         }
 
+        let refusal = comp.guard(&interaction.data.custom_id).refusal(
+            interaction.user().id,
+            interaction.member().and_then(|member| member.permissions),
+            invoker(&interaction.message),
+        );
+        if let Some(content) = refusal {
+            reply_component_ephemeral(ctx, interaction, content).await;
+            span.record("outcome", "forbidden");
+            return Some(Ok(()));
+        }
+
         let required = comp.required_tier();
         if required != Tier::Free {
             let scope = interaction.guild_id.map_or_else(
@@ -446,6 +464,17 @@ impl CommandRegistry {
         {
             reply_modal_ephemeral(ctx, interaction, MODULE_OFF.to_string()).await;
             span.record("outcome", "disabled");
+            return Some(Ok(()));
+        }
+
+        let refusal = modal.guard(&interaction.data.custom_id).refusal(
+            interaction.user().id,
+            interaction.member().and_then(|member| member.permissions),
+            interaction.message.as_deref().and_then(invoker),
+        );
+        if let Some(content) = refusal {
+            reply_modal_ephemeral(ctx, interaction, content).await;
+            span.record("outcome", "forbidden");
             return Some(Ok(()));
         }
 

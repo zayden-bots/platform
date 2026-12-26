@@ -28,6 +28,7 @@ use crate::ctx::{
 use crate::dispatch_map::OverlapError;
 use crate::error::{HandlerError, ModuleError};
 use crate::fragment::serialized_name;
+use crate::guard::Guard;
 use crate::registry::RegistryBuilder;
 use crate::scope::{CommandMetadata, CommandScope, IdMatch};
 
@@ -210,6 +211,8 @@ pub trait ModuleCommand: Send + Sync {
 pub trait ModuleComponent: Send + Sync {
     fn id_match(&self) -> IdMatch;
 
+    fn guard(&self, custom_id: &str) -> Guard;
+
     fn module(&self) -> Option<&'static str> {
         None
     }
@@ -228,6 +231,8 @@ pub trait ModuleComponent: Send + Sync {
 #[async_trait]
 pub trait ModuleModal: Send + Sync {
     fn id_match(&self) -> IdMatch;
+
+    fn guard(&self, custom_id: &str) -> Guard;
 
     fn module(&self) -> Option<&'static str> {
         None

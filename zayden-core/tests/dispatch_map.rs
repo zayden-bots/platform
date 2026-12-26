@@ -71,3 +71,15 @@ fn no_match_returns_none() {
     let map: DispatchMap<Stub> = DispatchMap::new();
     assert!(map.lookup("anything").is_none());
 }
+
+#[test]
+fn values_are_every_exact_and_prefix_entry() {
+    let mut map: DispatchMap<Stub> = DispatchMap::new();
+    map.insert(IdMatch::Exact(Cow::Borrowed("foo")), arc(1)).unwrap();
+    map.insert(IdMatch::Prefix(Cow::Borrowed("bar_")), arc(2)).unwrap();
+
+    let mut found = map.values().map(|stub| stub.0).collect::<Vec<_>>();
+    found.sort_unstable();
+
+    assert_eq!(found, [1, 2]);
+}
