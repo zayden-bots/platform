@@ -315,6 +315,8 @@ pub fn message_metadata(
     }
 }
 
+/// The options of a command for the log. Text only shows its length, since it can be
+/// a password.
 #[must_use]
 pub fn get_option_str(options: &[ResolvedOption<'_>]) -> String {
     let mut s = String::new();
@@ -338,11 +340,13 @@ pub fn get_option_str(options: &[ResolvedOption<'_>]) -> String {
             ResolvedValue::User(user, _) => {
                 let _ = write!(s, "User({{id: {}, name: {}}})", user.id, user.name);
             },
-            ResolvedValue::Autocomplete { .. }
-            | ResolvedValue::Boolean(_)
+            ResolvedValue::String(text)
+            | ResolvedValue::Autocomplete { value: text, .. } => {
+                let _ = write!(s, "Text({} characters)", text.chars().count());
+            },
+            ResolvedValue::Boolean(_)
             | ResolvedValue::Integer(_)
             | ResolvedValue::Number(_)
-            | ResolvedValue::String(_)
             | ResolvedValue::Attachment(_)
             | ResolvedValue::Channel(_)
             | ResolvedValue::Role(_)
