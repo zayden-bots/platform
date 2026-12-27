@@ -1,0 +1,19 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO form_drafts (slot, guild_id, user_id, form, fields, expires_at)\n         VALUES ($1, $2, $3, $4, $5, now() + make_interval(secs => $6))\n         ON CONFLICT (slot, guild_id, user_id, form) DO UPDATE\n         SET fields = EXCLUDED.fields, expires_at = EXCLUDED.expires_at",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Int8",
+        "Int8",
+        "Text",
+        "Jsonb",
+        "Float8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "a7624042ecf02c2b268874397dc0ae0640f8adfbc9b53b6aacf63b384d9df319"
+}

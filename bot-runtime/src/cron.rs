@@ -9,8 +9,9 @@ use tokio::sync::RwLock;
 use tokio::time::sleep;
 use tracing::{Instrument, debug, error, info, info_span};
 use zayden_app::entitlement::EntitlementService;
+use zayden_app::mod_log::LOG_TASK;
 use zayden_app::tasks::{PLATFORM_STALE_AFTER, ScheduledTasks};
-use zayden_app::{ledger, receipts, restrictions};
+use zayden_app::{drafts, ledger, mod_log, receipts, restrictions};
 use zayden_core::{
     CronJob,
     CronResult,
@@ -57,51 +58,39 @@ impl PlatformTaskGc {
             job.set_action(move |_cx| {
                 let db = db.clone();
                 async move {
-                    match ScheduledTasks::purge_abandoned(
+                    let platform = ScheduledTasks::purge_abandoned(
                         &db,
                         &[POST_TASK, DM_TASK],
                         PLATFORM_STALE_AFTER,
                     )
-                    .await
-                    {
-                        Ok(n) if n > 0 => {
-                            info!(purged = n, "platform task gc completed");
-                        },
-                        Ok(_) => {},
-                        Err(e) => {
-                            error!(error = ?e, "platform task gc failed");
-                        },
-                    }
-                    match receipts::purge(&db, receipts::KEEP).await {
-                        Ok(n) if n > 0 => {
-                            info!(purged = n, "activity receipt gc completed");
-                        },
-                        Ok(_) => {},
-                        Err(e) => {
-                            error!(error = ?e, "activity receipt gc failed");
-                        },
-                    }
-                    match ledger::purge(&db, ledger::KEEP).await {
-                        Ok(n) if n > 0 => {
-                            info!(purged = n, "activity log gc completed");
-                        },
-                        Ok(_) => {},
-                        Err(e) => {
-                            error!(error = ?e, "activity log gc failed");
-                        },
-                    }
-                    match restrictions::purge(&db).await {
-                        Ok(n) if n > 0 => {
-                            info!(purged = n, "ended restriction gc completed");
-                        },
-                        Ok(_) => {},
-                        Err(e) => {
-                            error!(error = ?e, "ended restriction gc failed");
-                        },
-                    }
+                    .await;
+                    log_purge("platform task", platform);
+                    let entries = ScheduledTasks::purge_abandoned(
+                        &db,
+                        &[LOG_TASK],
+                        mod_log::KEEP_TRYING,
+                    )
+                    .await;
+                    log_purge("log entry", entries);
+                    let receipts = receipts::purge(&db, receipts::KEEP).await;
+                    log_purge("activity receipt", receipts);
+                    log_purge("form draft", drafts::purge(&db).await);
+                    log_purge(
+                        "activity log",
+                        ledger::purge(&db, ledger::KEEP).await,
+                    );
+                    log_purge("ended restriction", restrictions::purge(&db).await);
                 }
             })
         })
+    }
+}
+
+fn log_purge(what: &str, purged: sqlx::Result<u64>) {
+    match purged {
+        Ok(0) => {},
+        Ok(n) => info!(purged = n, "{what} gc completed"),
+        Err(e) => error!(error = ?e, "{what} gc failed"),
     }
 }
 

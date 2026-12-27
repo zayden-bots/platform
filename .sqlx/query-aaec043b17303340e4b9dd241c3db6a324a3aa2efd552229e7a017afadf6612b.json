@@ -1,0 +1,19 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO reputation_records\n             (guild_id, slot, user_id, topic, key, witness_id)\n         SELECT * FROM UNNEST($1::bigint[], $2::text[], $3::bigint[], $4::text[],\n             $5::text[], $6::bigint[])\n         ON CONFLICT DO NOTHING",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8Array",
+        "TextArray",
+        "Int8Array",
+        "TextArray",
+        "TextArray",
+        "Int8Array"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "aaec043b17303340e4b9dd241c3db6a324a3aa2efd552229e7a017afadf6612b"
+}

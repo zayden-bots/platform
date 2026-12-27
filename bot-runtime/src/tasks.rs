@@ -10,6 +10,7 @@ use tokio::task::JoinError;
 use tokio::time::error::Elapsed;
 use tracing::{error, warn};
 use zayden_app::events::AppEvent;
+use zayden_app::mod_log::LOG_TASK;
 use zayden_app::role_grants::{self, ROLE_TASK, RolePayload};
 use zayden_app::state::AppState;
 use zayden_app::tasks::{PLATFORM_STALE_AFTER, ScheduledTasks, Task};
@@ -24,6 +25,7 @@ use zayden_core::{
     PostPayload,
     TaskCtx,
     as_u64,
+    mod_log,
 };
 
 use crate::modules::ModuleSet;
@@ -50,7 +52,7 @@ pub(crate) fn spawn_task_runner(
     me: Identity,
 ) {
     let mut kinds = modules.task_kinds();
-    kinds.extend([POST_TASK, DM_TASK, ROLE_TASK]);
+    kinds.extend([POST_TASK, DM_TASK, ROLE_TASK, LOG_TASK]);
 
     let mut events = Some(app.subscribe());
 
@@ -108,6 +110,11 @@ async fn poll(
                 }
                 if owned.kind == ROLE_TASK {
                     return Some(run_roles(&ctx, &app, me, &owned).await);
+                }
+                if owned.kind == LOG_TASK {
+                    return Some(
+                        mod_log::deliver(&ctx.http, &app.db, me.slot, &owned).await,
+                    );
                 }
                 let cx = TaskCtx { ctx: &ctx, app, caps, me };
                 modules.run_task(&cx, &owned).await

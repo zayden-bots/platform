@@ -1,0 +1,112 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            SELECT guild_id, forum_id, trader_role_id, panel_thread_id,\n                   min_member_days, daily_posts, trial_mode, tags AS \"tags: _\"\n            FROM market_settings\n            WHERE guild_id = $1\n            ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "guild_id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "market_settings",
+            "name": "guild_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "forum_id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "market_settings",
+            "name": "forum_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "trader_role_id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "market_settings",
+            "name": "trader_role_id"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "panel_thread_id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "market_settings",
+            "name": "panel_thread_id"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "min_member_days",
+        "type_info": "Int2",
+        "origin": {
+          "Table": {
+            "table": "market_settings",
+            "name": "min_member_days"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "daily_posts",
+        "type_info": "Int2",
+        "origin": {
+          "Table": {
+            "table": "market_settings",
+            "name": "daily_posts"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "trial_mode",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "market_settings",
+            "name": "trial_mode"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "tags: _",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "market_settings",
+            "name": "tags"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      true,
+      true,
+      true,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "7d170d4e4e4994c9f93a56fb20837f04a8dc2c17a7a8d57b7fc4fad1a5306efd"
+}

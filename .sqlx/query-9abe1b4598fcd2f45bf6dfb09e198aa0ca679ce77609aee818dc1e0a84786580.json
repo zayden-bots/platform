@@ -1,0 +1,31 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT fields FROM form_drafts\n         WHERE slot = $1 AND guild_id = $2 AND user_id = $3 AND form = $4\n             AND expires_at > now()",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "fields",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "form_drafts",
+            "name": "fields"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Int8",
+        "Int8",
+        "Text"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "9abe1b4598fcd2f45bf6dfb09e198aa0ca679ce77609aee818dc1e0a84786580"
+}

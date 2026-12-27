@@ -1,0 +1,45 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT topic AS \"topic?\", count(DISTINCT key) AS \"things!\",\n                  count(DISTINCT witness_id) AS \"people!\"\n           FROM reputation_records\n           WHERE guild_id = $1 AND slot = $2 AND user_id = $3\n               AND topic = ANY($4) AND voided_at IS NULL\n           GROUP BY GROUPING SETS ((topic), ())",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "topic?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "reputation_records",
+            "name": "topic"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "things!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 2,
+        "name": "people!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Text",
+        "Int8",
+        "TextArray"
+      ]
+    },
+    "nullable": [
+      false,
+      null,
+      null
+    ]
+  },
+  "hash": "057a4bf4195cdb154d2b0de94efe8925785175bfed01c3054f47b0c335ef54a9"
+}

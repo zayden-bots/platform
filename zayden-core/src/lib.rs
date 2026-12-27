@@ -61,6 +61,8 @@ pub use delivery::{
 pub mod dispatch_map;
 pub use dispatch_map::{DispatchMap, OverlapError};
 
+pub mod mod_log;
+
 pub mod modals;
 pub use modals::{parse_modal_components, parse_text_components};
 

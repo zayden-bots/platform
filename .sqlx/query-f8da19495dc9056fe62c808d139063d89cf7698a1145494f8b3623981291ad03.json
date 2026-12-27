@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE form_drafts SET expires_at = now() - interval '1 second'\n         WHERE form = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "f8da19495dc9056fe62c808d139063d89cf7698a1145494f8b3623981291ad03"
+}

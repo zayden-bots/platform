@@ -13,6 +13,7 @@ use super::tables::{
     HoneypotSettingsRow,
     JellyfinSettingsRow,
     LfgSettingsRow,
+    MarketSettingsRow,
     ModerationSettingsRow,
     MusicSettingsRow,
     RolesSettingsRow,
@@ -34,6 +35,7 @@ pub struct SettingsRegistry {
     pub ticket: Arc<SettingsStore<TicketSettingsRow>>,
     pub family: Arc<SettingsStore<FamilySettingsRow>>,
     pub honeypot: Arc<SettingsStore<HoneypotSettingsRow>>,
+    pub market: Arc<SettingsStore<MarketSettingsRow>>,
     pub moderation: Arc<SettingsStore<ModerationSettingsRow>>,
     pub jellyfin: Arc<SettingsStore<JellyfinSettingsRow>>,
     pub greetings: Arc<SettingsStore<GreetingsSettingsRow>>,
@@ -54,6 +56,7 @@ impl SettingsRegistry {
         let ticket = Arc::new(SettingsStore::new(db.clone(), events.clone()));
         let family = Arc::new(SettingsStore::new(db.clone(), events.clone()));
         let honeypot = Arc::new(SettingsStore::new(db.clone(), events.clone()));
+        let market = Arc::new(SettingsStore::new(db.clone(), events.clone()));
         let moderation = Arc::new(SettingsStore::new(db.clone(), events.clone()));
         let jellyfin = Arc::new(SettingsStore::new(db.clone(), events.clone()));
         let greetings = Arc::new(SettingsStore::new(db.clone(), events.clone()));
@@ -70,6 +73,7 @@ impl SettingsRegistry {
         SettingsStore::spawn_invalidator(&ticket, events.subscribe());
         SettingsStore::spawn_invalidator(&family, events.subscribe());
         SettingsStore::spawn_invalidator(&honeypot, events.subscribe());
+        SettingsStore::spawn_invalidator(&market, events.subscribe());
         SettingsStore::spawn_invalidator(&moderation, events.subscribe());
         SettingsStore::spawn_invalidator(&jellyfin, events.subscribe());
         SettingsStore::spawn_invalidator(&greetings, events.subscribe());
@@ -87,6 +91,7 @@ impl SettingsRegistry {
             ticket,
             family,
             honeypot,
+            market,
             moderation,
             jellyfin,
             greetings,

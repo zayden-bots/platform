@@ -14,11 +14,13 @@ pub enum Action {
     /// Being named on a board or winning one.
     Leaderboard,
     Suggestion,
+    /// Posting in the marketplace, showing interest and confirming a trade.
+    Trade,
 }
 
 impl Action {
-    pub const ALL: [Self; 4] =
-        [Self::Transfer, Self::Xp, Self::Leaderboard, Self::Suggestion];
+    pub const ALL: [Self; 5] =
+        [Self::Transfer, Self::Xp, Self::Leaderboard, Self::Suggestion, Self::Trade];
 
     #[must_use]
     pub const fn as_str(self) -> &'static str {
@@ -27,6 +29,7 @@ impl Action {
             Self::Xp => "xp",
             Self::Leaderboard => "leaderboard",
             Self::Suggestion => "suggestion",
+            Self::Trade => "trade",
         }
     }
 

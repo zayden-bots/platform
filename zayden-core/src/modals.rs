@@ -105,11 +105,17 @@ fn parse_label(component: &LabelComponent) -> (Cow<'_, str>, Vec<Cow<'_, str>>) 
             Cow::Borrowed(&file_upload.custom_id),
             file_upload.values.iter().map(|id| Cow::Owned(id.to_string())).collect(),
         ),
-        LabelComponent::RadioGroup(_)
-        | LabelComponent::CheckboxGroup(_)
-        | LabelComponent::Checkbox(_) => {
-            warn!("parse_label: component uses a non-text format; skipping",);
-            (Cow::Owned(String::new()), Vec::new())
-        },
+        LabelComponent::RadioGroup(group) => (
+            Cow::Borrowed(&group.custom_id),
+            group.value.iter().map(|value| Cow::Borrowed(value.as_str())).collect(),
+        ),
+        LabelComponent::CheckboxGroup(group) => (
+            Cow::Borrowed(&group.custom_id),
+            group.values.iter().map(Cow::from).collect(),
+        ),
+        LabelComponent::Checkbox(checkbox) => (
+            Cow::Borrowed(&checkbox.custom_id),
+            vec![Cow::Borrowed(if checkbox.value { "true" } else { "false" })],
+        ),
     }
 }

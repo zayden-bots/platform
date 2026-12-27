@@ -48,7 +48,7 @@ fn every_action_has_its_own_key() {
     for action in Action::ALL {
         assert_eq!(Action::parse(action.as_str()), Some(action));
     }
-    assert_eq!(Action::parse("trade"), None);
+    assert_eq!(Action::parse("unknown"), None);
 }
 
 #[sqlx::test(migrator = "schema::MIGRATOR")]

@@ -1,0 +1,12 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM form_drafts WHERE expires_at <= now()",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": []
+  },
+  "hash": "009d075242e8ddd8caf8ad85fbcbea01464e9c8733cdc29f3a3497031ac6bc20"
+}

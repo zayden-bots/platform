@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO mod_log_channels (guild_id, source, channel_id)\n         VALUES ($1, 'all', 70)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "67b4a092086ec9981bf54d0f29f191eaba3e841b04fd5ce631f432fd4ea3b479"
+}

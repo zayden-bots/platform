@@ -48,15 +48,17 @@ pub enum Source {
     Counting,
     Verify,
     Reaction,
+    Market,
 }
 
 impl Source {
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::Milestone,
         Self::Podium,
         Self::Counting,
         Self::Verify,
         Self::Reaction,
+        Self::Market,
     ];
 
     #[must_use]
@@ -67,6 +69,7 @@ impl Source {
             Self::Counting => "counting",
             Self::Verify => "verify",
             Self::Reaction => "reaction",
+            Self::Market => "market",
         }
     }
 
@@ -78,6 +81,7 @@ impl Source {
             Self::Counting => "Counting rule",
             Self::Verify => "Verified user",
             Self::Reaction => "Reaction role",
+            Self::Market => "Marketplace access",
         }
     }
 

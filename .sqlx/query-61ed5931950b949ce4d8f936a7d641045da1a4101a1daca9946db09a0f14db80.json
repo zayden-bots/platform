@@ -1,0 +1,18 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE reputation_records\n         SET voided_at = now(), voided_by = $4, void_reason = $5\n         WHERE guild_id = $1 AND slot = $2 AND key = $3 AND voided_at IS NULL",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Text",
+        "Text",
+        "Int8",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "61ed5931950b949ce4d8f936a7d641045da1a4101a1daca9946db09a0f14db80"
+}

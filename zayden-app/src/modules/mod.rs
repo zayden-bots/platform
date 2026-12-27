@@ -179,6 +179,13 @@ pub const MODULES: &[ModuleDef] = &[
         backing: Backing::Commands,
         introduced: Some(Timestamp::constant(1_797_984_000, 0)),
     },
+    ModuleDef {
+        id: "marketplace",
+        label: "Marketplace",
+        description: "Forum for selling, trading and buying, with confirmed trades.",
+        backing: Backing::Commands,
+        introduced: Some(Timestamp::constant(1_798_761_600, 0)),
+    },
 ];
 
 #[derive(Debug)]

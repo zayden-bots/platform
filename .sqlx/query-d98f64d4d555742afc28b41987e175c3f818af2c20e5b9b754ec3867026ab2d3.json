@@ -1,0 +1,26 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT count(DISTINCT key) AS \"times!\"\n           FROM reputation_records\n           WHERE guild_id = $1 AND slot = $2 AND voided_at IS NULL\n               AND ((user_id = $3 AND witness_id = $4)\n                    OR (user_id = $4 AND witness_id = $3))",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "times!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Text",
+        "Int8",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "d98f64d4d555742afc28b41987e175c3f818af2c20e5b9b754ec3867026ab2d3"
+}
