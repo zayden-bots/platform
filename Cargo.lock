@@ -3965,7 +3965,7 @@ checksum = "9d6a5ee0111f29595ffb95fc780133e0761a4482075b081b45b35a75aa526078"
 [[package]]
 name = "schema"
 version = "1.0.0"
-source = "git+https://github.com/zayden-bots/schema#deb2f890d4045f485aa889c39d86908f2ea95a6a"
+source = "git+https://github.com/zayden-bots/schema#a72deb3d668f44c69e519bc5d1ff6a8693b765c3"
 dependencies = [
  "sqlx",
 ]

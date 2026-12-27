@@ -139,19 +139,34 @@ here and `--check` reports drift.
 ## CI
 
 `.github/workflows/ci.yml` runs on pushes to `main`, `v*` tags, pull requests,
-manual dispatch and a weekly schedule. Five jobs run in parallel:
+manual dispatch and a weekly schedule.
+
+The `lock` job runs first and takes seconds: `cargo update schema` moves the
+org crates to their newest commits, fails if one org repository ends up in the
+lockfile twice, and hands the result to every other job. CI therefore tests what
+is on the upstream default branches, not the commits in the committed
+`Cargo.lock`.
+
+The rest run in parallel:
 
 | Job                 | What it runs                                                    |
 | ------------------- | --------------------------------------------------------------- |
 | `rustfmt`           | `cargo fmt --all --check` on nightly                            |
 | `clippy`            | `cargo clippy --workspace --all-targets --locked -- -D warnings` |
-| `test`              | `cargo test --workspace --all-targets --locked`, Postgres service |
+| `test`              | `cargo test --workspace --all-targets --locked --no-fail-fast`, Postgres service |
 | `deny`              | `cargo-deny check`                                              |
 | `sqlx`              | applies the pinned `schema` migrations, then `cargo sqlx prepare --workspace --check` |
 
 Apart from `rustfmt`, jobs build on **stable** (`RUSTUP_TOOLCHAIN=stable`
 outranks `rust-toolchain.toml`, and `RUSTFLAGS=""` clears the nightly-only flags
 in `.cargo/config.toml`).
+
+The Postgres service runs without `fsync`, and the `test` job migrates
+`template1` first. `sqlx` clones each test database from it, so the tests start
+migrated instead of running every migration again.
+
+Only runs on `main` save the build caches; pull requests read them. A push that
+changes nothing but Markdown starts no run.
 
 `deny.toml` allows git sources from the orgs listed under `[sources.allow-org]`;
 any other git source needs an `allow-git` entry.
