@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "\n            SELECT guild_id, forum_id, trader_role_id, panel_thread_id,\n                   min_member_days, daily_posts, trial_mode, tags AS \"tags: _\"\n            FROM market_settings\n            WHERE guild_id = $1\n            ",
+  "query": "\n            SELECT guild_id, forum_id, trader_role_id, panel_thread_id,\n                   report_role_id, min_member_days, daily_posts, trial_mode,\n                   tags AS \"tags: _\"\n            FROM market_settings\n            WHERE guild_id = $1\n            ",
   "describe": {
     "columns": [
       {
@@ -49,6 +49,17 @@
       },
       {
         "ordinal": 4,
+        "name": "report_role_id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "market_settings",
+            "name": "report_role_id"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
         "name": "min_member_days",
         "type_info": "Int2",
         "origin": {
@@ -59,7 +70,7 @@
         }
       },
       {
-        "ordinal": 5,
+        "ordinal": 6,
         "name": "daily_posts",
         "type_info": "Int2",
         "origin": {
@@ -70,7 +81,7 @@
         }
       },
       {
-        "ordinal": 6,
+        "ordinal": 7,
         "name": "trial_mode",
         "type_info": "Bool",
         "origin": {
@@ -81,7 +92,7 @@
         }
       },
       {
-        "ordinal": 7,
+        "ordinal": 8,
         "name": "tags: _",
         "type_info": "Jsonb",
         "origin": {
@@ -102,11 +113,12 @@
       true,
       true,
       true,
+      true,
       false,
       false,
       false,
       false
     ]
   },
-  "hash": "7d170d4e4e4994c9f93a56fb20837f04a8dc2c17a7a8d57b7fc4fad1a5306efd"
+  "hash": "149b2d6aed7728471d747c0838ec5119f88b66fc649473e88553de749e2213ad"
 }

@@ -16,6 +16,7 @@ const BACKOFF: u32 = 6;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Source {
     Marketplace,
+    MarketplaceReports,
 }
 
 impl Source {
@@ -23,6 +24,13 @@ impl Source {
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Marketplace => "marketplace",
+            Self::MarketplaceReports => "marketplace.reports",
+        }
+    }
+
+    const fn follows(self) -> Self {
+        match self {
+            Self::Marketplace | Self::MarketplaceReports => Self::Marketplace,
         }
     }
 }
@@ -48,15 +56,50 @@ pub async fn channel(
 ) -> sqlx::Result<Option<i64>> {
     let channel = sqlx::query_scalar!(
         "SELECT channel_id FROM mod_log_channels
-         WHERE guild_id = $1 AND source IN ($2, 'all')
-         ORDER BY source = 'all'
+         WHERE guild_id = $1 AND source IN ($2, $3, 'all')
+         ORDER BY source = 'all', source <> $2
          LIMIT 1",
+        guild,
+        source.as_str(),
+        source.follows().as_str()
+    )
+    .fetch_optional(executor)
+    .await?;
+    Ok(channel.flatten())
+}
+
+pub async fn own_channel(
+    executor: impl PgExecutor<'_>,
+    guild: i64,
+    source: Source,
+) -> sqlx::Result<Option<i64>> {
+    let channel = sqlx::query_scalar!(
+        "SELECT channel_id FROM mod_log_channels WHERE guild_id = $1 AND source = $2",
         guild,
         source.as_str()
     )
     .fetch_optional(executor)
     .await?;
     Ok(channel.flatten())
+}
+
+pub async fn set_own_channel(
+    conn: &mut PgConnection,
+    guild: i64,
+    source: Source,
+    to: Option<i64>,
+) -> sqlx::Result<()> {
+    if to.is_some() {
+        return store(conn, guild, source, to).await;
+    }
+    sqlx::query!(
+        "DELETE FROM mod_log_channels WHERE guild_id = $1 AND source = $2",
+        guild,
+        source.as_str()
+    )
+    .execute(conn)
+    .await?;
+    Ok(())
 }
 
 pub async fn set_channel(
@@ -68,6 +111,15 @@ pub async fn set_channel(
     if channel(&mut *conn, guild, source).await? == to {
         return Ok(());
     }
+    store(conn, guild, source, to).await
+}
+
+async fn store(
+    conn: &mut PgConnection,
+    guild: i64,
+    source: Source,
+    to: Option<i64>,
+) -> sqlx::Result<()> {
     ensure_guild(&mut *conn, guild).await?;
     sqlx::query!(
         "INSERT INTO mod_log_channels (guild_id, source, channel_id)

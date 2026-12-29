@@ -11,6 +11,7 @@ pub struct MarketSettingsRow {
     pub forum_id: Option<i64>,
     pub trader_role_id: Option<i64>,
     pub panel_thread_id: Option<i64>,
+    pub report_role_id: Option<i64>,
     /// Days in the server before a member may post or show interest.
     pub min_member_days: i16,
     pub daily_posts: i16,
@@ -52,6 +53,7 @@ impl SettingsRow for MarketSettingsRow {
             forum_id: None,
             trader_role_id: None,
             panel_thread_id: None,
+            report_role_id: None,
             min_member_days: Self::DEFAULT_MIN_MEMBER_DAYS,
             daily_posts: Self::DEFAULT_DAILY_POSTS,
             trial_mode: true,
@@ -67,7 +69,8 @@ impl SettingsRow for MarketSettingsRow {
             Self,
             r#"
             SELECT guild_id, forum_id, trader_role_id, panel_thread_id,
-                   min_member_days, daily_posts, trial_mode, tags AS "tags: _"
+                   report_role_id, min_member_days, daily_posts, trial_mode,
+                   tags AS "tags: _"
             FROM market_settings
             WHERE guild_id = $1
             "#,
@@ -83,24 +86,27 @@ impl SettingsRow for MarketSettingsRow {
             r#"
             INSERT INTO market_settings
                 (guild_id, forum_id, trader_role_id, panel_thread_id,
-                 min_member_days, daily_posts, trial_mode, tags)
-            VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+                 report_role_id, min_member_days, daily_posts, trial_mode, tags)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
             ON CONFLICT (guild_id) DO UPDATE SET
                 forum_id = EXCLUDED.forum_id,
                 trader_role_id = EXCLUDED.trader_role_id,
                 panel_thread_id = EXCLUDED.panel_thread_id,
+                report_role_id = EXCLUDED.report_role_id,
                 min_member_days = EXCLUDED.min_member_days,
                 daily_posts = EXCLUDED.daily_posts,
                 trial_mode = EXCLUDED.trial_mode,
                 tags = EXCLUDED.tags,
                 updated_at = now()
             RETURNING guild_id, forum_id, trader_role_id, panel_thread_id,
-                      min_member_days, daily_posts, trial_mode, tags AS "tags: _"
+                      report_role_id, min_member_days, daily_posts, trial_mode,
+                      tags AS "tags: _"
             "#,
             self.guild_id,
             self.forum_id,
             self.trader_role_id,
             self.panel_thread_id,
+            self.report_role_id,
             self.min_member_days,
             self.daily_posts,
             self.trial_mode,

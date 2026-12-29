@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use serenity::all::{ChannelId, CreateAllowedMentions, Http, HttpError};
+use serenity::all::{ChannelId, CreateAllowedMentions, Http, HttpError, RoleId};
 use sqlx::{PgConnection, PgPool};
 use tokio::time::timeout;
 use tracing::warn;
@@ -25,7 +25,32 @@ pub async fn write(
     post: Post<'_>,
 ) -> sqlx::Result<bool> {
     let quiet = post.allowed_mentions(CreateAllowedMentions::new());
-    let message = serde_json::to_value(quiet.to_message())
+    queue(conn, guild, slot, source, key, &quiet).await
+}
+
+pub async fn write_to(
+    conn: &mut PgConnection,
+    guild: i64,
+    slot: Slot,
+    source: Source,
+    key: &str,
+    post: Post<'_>,
+    role: RoleId,
+) -> sqlx::Result<bool> {
+    let mentions = CreateAllowedMentions::new().roles(vec![role]);
+    let post = post.allowed_mentions(mentions);
+    queue(conn, guild, slot, source, key, &post).await
+}
+
+async fn queue(
+    conn: &mut PgConnection,
+    guild: i64,
+    slot: Slot,
+    source: Source,
+    key: &str,
+    post: &Post<'_>,
+) -> sqlx::Result<bool> {
+    let message = serde_json::to_value(post.to_message())
         .map_err(|e| sqlx::Error::Encode(Box::new(e)))?;
     mod_log::write(conn, guild, slot, source, key, message).await
 }

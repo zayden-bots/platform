@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT channel_id FROM mod_log_channels\n         WHERE guild_id = $1 AND source IN ($2, 'all')\n         ORDER BY source = 'all'\n         LIMIT 1",
+  "query": "SELECT channel_id FROM mod_log_channels WHERE guild_id = $1 AND source = $2",
   "describe": {
     "columns": [
       {
@@ -25,5 +25,5 @@
       true
     ]
   },
-  "hash": "d8d3d3075aafd4206fe1dfec8c55f20c6395fb34afb668e594d66f26a4c403ad"
+  "hash": "6614eb08eaf5a28f1c481a7efb79494950aa909c09507dd5fec0b223af3beda3"
 }

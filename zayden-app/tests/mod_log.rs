@@ -8,8 +8,10 @@ use zayden_app::mod_log::{
     LogPayload,
     Source,
     channel,
+    own_channel,
     retry,
     set_channel,
+    set_own_channel,
     write,
 };
 use zayden_app::parents::ensure_guild;
@@ -199,4 +201,36 @@ async fn a_source_follows_all_until_it_gets_its_own_choice(pool: PgPool) {
         assert_eq!(channel(&pool, GUILD, source).await.unwrap(), to);
     }
     assert_eq!(rows().await, 2);
+}
+
+#[sqlx::test(migrator = "schema::MIGRATOR")]
+async fn reports_follow_the_marketplace_and_then_all(pool: PgPool) {
+    setup(&pool, &[("all", Some(70))]).await;
+    let mut conn = pool.acquire().await.unwrap();
+    let reports = Source::MarketplaceReports;
+    assert_eq!(channel(&pool, GUILD, reports).await.unwrap(), Some(70));
+
+    for to in [Some(71), None] {
+        set_channel(&mut conn, GUILD, Source::Marketplace, to).await.unwrap();
+        assert_eq!(channel(&pool, GUILD, reports).await.unwrap(), to);
+    }
+    assert_eq!(own_channel(&pool, GUILD, reports).await.unwrap(), None);
+}
+
+#[sqlx::test(migrator = "schema::MIGRATOR")]
+async fn reports_can_have_their_own_channel(pool: PgPool) {
+    setup(&pool, &[("all", Some(70)), ("marketplace", Some(71))]).await;
+    let mut conn = pool.acquire().await.unwrap();
+    let reports = Source::MarketplaceReports;
+
+    // The same one as now is still a choice, which stays when the other changes.
+    set_own_channel(&mut conn, GUILD, reports, Some(71)).await.unwrap();
+    set_channel(&mut conn, GUILD, Source::Marketplace, Some(72)).await.unwrap();
+    assert_eq!(channel(&pool, GUILD, reports).await.unwrap(), Some(71));
+    assert_eq!(own_channel(&pool, GUILD, reports).await.unwrap(), Some(71));
+    let market = channel(&pool, GUILD, Source::Marketplace).await.unwrap();
+    assert_eq!(market, Some(72));
+
+    set_own_channel(&mut conn, GUILD, reports, None).await.unwrap();
+    assert_eq!(channel(&pool, GUILD, reports).await.unwrap(), Some(72));
 }

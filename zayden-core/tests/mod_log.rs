@@ -3,7 +3,7 @@ use std::sync::atomic::{AtomicU16, AtomicUsize, Ordering};
 use std::time::Duration;
 
 use serde_json::json;
-use serenity::all::{CreateAllowedMentions, Http, HttpBuilder, Token};
+use serenity::all::{CreateAllowedMentions, Http, HttpBuilder, RoleId, Token};
 use sqlx::PgPool;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
@@ -151,6 +151,26 @@ async fn an_entry_pings_nobody(pool: PgPool) {
     assert_eq!(
         entry.message["allowed_mentions"],
         json!({ "parse": [], "users": [], "roles": [] })
+    );
+}
+
+#[sqlx::test(migrator = "schema::MIGRATOR")]
+async fn an_entry_for_a_role_pings_only_that_role(pool: PgPool) {
+    let _ = queued_entry(&pool).await;
+    let mut conn = pool.acquire().await.unwrap();
+    let post = Post::content("<@&5> <@1> @everyone")
+        .allowed_mentions(CreateAllowedMentions::new().everyone(true));
+    let (source, role) = (Source::MarketplaceReports, RoleId::new(5));
+
+    mod_log::write_to(&mut conn, GUILD, Slot::Zayden, source, "2", post, role)
+        .await
+        .unwrap();
+
+    let task = ScheduledTasks::claim_due(&pool, APP, &[LOG_TASK], 1).await.unwrap();
+    let entry: LogPayload = task[0].payload().unwrap();
+    assert_eq!(
+        entry.message["allowed_mentions"],
+        json!({ "parse": [], "users": [], "roles": ["5"] })
     );
 }
 

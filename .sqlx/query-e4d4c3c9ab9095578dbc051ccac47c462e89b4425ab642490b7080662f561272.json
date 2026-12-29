@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "\n            INSERT INTO market_settings\n                (guild_id, forum_id, trader_role_id, panel_thread_id,\n                 min_member_days, daily_posts, trial_mode, tags)\n            VALUES ($1, $2, $3, $4, $5, $6, $7, $8)\n            ON CONFLICT (guild_id) DO UPDATE SET\n                forum_id = EXCLUDED.forum_id,\n                trader_role_id = EXCLUDED.trader_role_id,\n                panel_thread_id = EXCLUDED.panel_thread_id,\n                min_member_days = EXCLUDED.min_member_days,\n                daily_posts = EXCLUDED.daily_posts,\n                trial_mode = EXCLUDED.trial_mode,\n                tags = EXCLUDED.tags,\n                updated_at = now()\n            RETURNING guild_id, forum_id, trader_role_id, panel_thread_id,\n                      min_member_days, daily_posts, trial_mode, tags AS \"tags: _\"\n            ",
+  "query": "\n            INSERT INTO market_settings\n                (guild_id, forum_id, trader_role_id, panel_thread_id,\n                 report_role_id, min_member_days, daily_posts, trial_mode, tags)\n            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)\n            ON CONFLICT (guild_id) DO UPDATE SET\n                forum_id = EXCLUDED.forum_id,\n                trader_role_id = EXCLUDED.trader_role_id,\n                panel_thread_id = EXCLUDED.panel_thread_id,\n                report_role_id = EXCLUDED.report_role_id,\n                min_member_days = EXCLUDED.min_member_days,\n                daily_posts = EXCLUDED.daily_posts,\n                trial_mode = EXCLUDED.trial_mode,\n                tags = EXCLUDED.tags,\n                updated_at = now()\n            RETURNING guild_id, forum_id, trader_role_id, panel_thread_id,\n                      report_role_id, min_member_days, daily_posts, trial_mode,\n                      tags AS \"tags: _\"\n            ",
   "describe": {
     "columns": [
       {
@@ -49,6 +49,17 @@
       },
       {
         "ordinal": 4,
+        "name": "report_role_id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "market_settings",
+            "name": "report_role_id"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
         "name": "min_member_days",
         "type_info": "Int2",
         "origin": {
@@ -59,7 +70,7 @@
         }
       },
       {
-        "ordinal": 5,
+        "ordinal": 6,
         "name": "daily_posts",
         "type_info": "Int2",
         "origin": {
@@ -70,7 +81,7 @@
         }
       },
       {
-        "ordinal": 6,
+        "ordinal": 7,
         "name": "trial_mode",
         "type_info": "Bool",
         "origin": {
@@ -81,7 +92,7 @@
         }
       },
       {
-        "ordinal": 7,
+        "ordinal": 8,
         "name": "tags: _",
         "type_info": "Jsonb",
         "origin": {
@@ -98,6 +109,7 @@
         "Int8",
         "Int8",
         "Int8",
+        "Int8",
         "Int2",
         "Int2",
         "Bool",
@@ -109,11 +121,12 @@
       true,
       true,
       true,
+      true,
       false,
       false,
       false,
       false
     ]
   },
-  "hash": "e4e56c19561c54d28bc7b3f97de6a6ba61174c40dac1f1e3fbeaec904653dba9"
+  "hash": "e4d4c3c9ab9095578dbc051ccac47c462e89b4425ab642490b7080662f561272"
 }

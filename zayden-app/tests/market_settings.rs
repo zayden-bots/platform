@@ -19,10 +19,11 @@ async fn saved_settings_match_the_defaults_and_keep_tags(
     ]);
 
     store.update(GUILD, |row| row.forum_id = Some(100)).await?;
+    store.update(GUILD, |row| row.report_role_id = Some(300)).await?;
     store.update(GUILD, |row| row.tags = Json(tags.clone())).await?;
 
     let row = MarketSettingsRow::select(&pool, GUILD).await?.unwrap();
-    assert_eq!(row.forum_id, Some(100));
+    assert_eq!((row.forum_id, row.report_role_id), (Some(100), Some(300)));
     assert_eq!(row.tags.0, tags);
     assert_eq!((row.min_member_days, row.daily_posts), (30, 3));
     assert!(row.trial_mode, "nothing is removed until staff say so");
