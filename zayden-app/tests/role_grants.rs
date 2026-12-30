@@ -142,7 +142,9 @@ async fn claim_resume(pool: &PgPool, user: i64) -> Option<(Claim, bool)> {
     reason = "a free helper sits outside the #[test] items clippy.toml exempts"
 )]
 async fn settle(pool: &PgPool, claim: &Claim, outcome: Outcome) {
-    role_grants::settle(pool, claim, outcome).await.expect("the claim settles");
+    role_grants::settle(pool, claim, outcome, None)
+        .await
+        .expect("the claim settles");
 }
 
 #[expect(

@@ -1,6 +1,7 @@
 use serenity::all::User;
 
 const FENCE: &str = "```";
+const CLOSING_FENCE: &str = "\n```";
 
 #[must_use]
 pub fn truncate(content: &str, limit: usize, ellipsis: &str) -> String {
@@ -10,11 +11,22 @@ pub fn truncate(content: &str, limit: usize, ellipsis: &str) -> String {
 
     let budget = limit.saturating_sub(ellipsis.chars().count());
 
-    let cut = content
+    let mut out = cut(content, budget);
+    close_fence(&mut out);
+    if out.chars().count() > budget {
+        out = cut(content, budget.saturating_sub(CLOSING_FENCE.len()));
+        close_fence(&mut out);
+    }
+    out.push_str(ellipsis);
+    out
+}
+
+fn cut(content: &str, budget: usize) -> String {
+    let end = content
         .char_indices()
         .nth(budget)
         .map_or(content.len(), |(index, _c)| index);
-    let head = content.get(..cut).unwrap_or(content);
+    let head = content.get(..end).unwrap_or(content);
 
     let boundary = head
         .rfind("\n\n")
@@ -22,17 +34,12 @@ pub fn truncate(content: &str, limit: usize, ellipsis: &str) -> String {
         .filter(|index| *index * 2 > head.len())
         .unwrap_or(head.len());
 
-    let mut out = head.get(..boundary).unwrap_or(head).trim_end().to_owned();
-
-    close_fence(&mut out);
-    out.push_str(ellipsis);
-    out
+    head.get(..boundary).unwrap_or(head).trim_end().to_owned()
 }
 
 pub fn close_fence(out: &mut String) {
     if out.matches(FENCE).count() % 2 == 1 {
-        out.push('\n');
-        out.push_str(FENCE);
+        out.push_str(CLOSING_FENCE);
     }
 }
 

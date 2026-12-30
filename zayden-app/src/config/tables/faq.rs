@@ -1,6 +1,7 @@
-use sqlx::PgPool;
+use sqlx::PgConnection;
 
 use crate::config::SettingsRow;
+use crate::config::shown::{Field, Shown};
 
 #[derive(Debug, Clone, sqlx::FromRow)]
 pub struct FaqSettingsRow {
@@ -17,6 +18,7 @@ pub struct FaqSettingsRow {
 }
 
 impl SettingsRow for FaqSettingsRow {
+    const LABEL: &'static str = "Wiki FAQ";
     const TABLE: &'static str = "faq_settings";
 
     fn empty(guild_id: i64) -> Self {
@@ -34,8 +36,25 @@ impl SettingsRow for FaqSettingsRow {
         }
     }
 
+    fn shown(&self) -> Vec<Field> {
+        vec![
+            ("Wiki FAQ", Shown::switch(self.enabled)),
+            ("Triage new tickets", Shown::switch(self.auto_triage)),
+            (
+                "Write FAQ articles from solved tickets",
+                Shown::switch(self.auto_generate),
+            ),
+            ("Wiki URL", Shown::hidden(self.wiki_url.as_deref())),
+            ("Wiki API key", Shown::hidden(self.wiki_api_key.as_deref())),
+            ("Locale", Shown::code(&self.wiki_locale)),
+            ("Search results to consider", Shown::plain(self.max_results)),
+            ("Answer length (max tokens)", Shown::plain(self.answer_max_tokens)),
+            ("Answer temperature", Shown::plain(self.answer_temperature)),
+        ]
+    }
+
     async fn select(
-        pool: &PgPool,
+        conn: &mut PgConnection,
         guild_id: i64,
     ) -> Result<Option<Self>, sqlx::Error> {
         sqlx::query_as!(
@@ -49,11 +68,11 @@ impl SettingsRow for FaqSettingsRow {
             "#,
             guild_id
         )
-        .fetch_optional(pool)
+        .fetch_optional(conn)
         .await
     }
 
-    async fn upsert(&self, pool: &PgPool) -> Result<Self, sqlx::Error> {
+    async fn upsert(&self, conn: &mut PgConnection) -> Result<Self, sqlx::Error> {
         sqlx::query_as!(
             Self,
             r#"
@@ -88,7 +107,7 @@ impl SettingsRow for FaqSettingsRow {
             self.answer_max_tokens,
             self.answer_temperature
         )
-        .fetch_one(pool)
+        .fetch_one(conn)
         .await
     }
 }

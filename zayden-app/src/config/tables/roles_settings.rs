@@ -1,6 +1,7 @@
-use sqlx::PgPool;
+use sqlx::PgConnection;
 
 use crate::config::SettingsRow;
+use crate::config::shown::{Field, Shown};
 
 #[derive(Debug, Clone, sqlx::FromRow)]
 pub struct RolesSettingsRow {
@@ -11,6 +12,7 @@ pub struct RolesSettingsRow {
 }
 
 impl SettingsRow for RolesSettingsRow {
+    const LABEL: &'static str = "Server roles";
     const TABLE: &'static str = "roles_settings";
 
     fn empty(guild_id: i64) -> Self {
@@ -22,8 +24,16 @@ impl SettingsRow for RolesSettingsRow {
         }
     }
 
+    fn shown(&self) -> Vec<Field> {
+        vec![
+            ("Artist role", Shown::role(self.artist_role_id)),
+            ("Sleep role", Shown::role(self.sleep_role_id)),
+            ("Verified role", Shown::role(self.verified_role_id)),
+        ]
+    }
+
     async fn select(
-        pool: &PgPool,
+        conn: &mut PgConnection,
         guild_id: i64,
     ) -> Result<Option<Self>, sqlx::Error> {
         sqlx::query_as!(
@@ -35,11 +45,11 @@ impl SettingsRow for RolesSettingsRow {
             "#,
             guild_id
         )
-        .fetch_optional(pool)
+        .fetch_optional(conn)
         .await
     }
 
-    async fn upsert(&self, pool: &PgPool) -> Result<Self, sqlx::Error> {
+    async fn upsert(&self, conn: &mut PgConnection) -> Result<Self, sqlx::Error> {
         sqlx::query_as!(
             Self,
             r#"
@@ -57,7 +67,7 @@ impl SettingsRow for RolesSettingsRow {
             self.sleep_role_id,
             self.verified_role_id
         )
-        .fetch_one(pool)
+        .fetch_one(conn)
         .await
     }
 }

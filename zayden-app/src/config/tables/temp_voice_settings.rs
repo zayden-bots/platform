@@ -1,6 +1,7 @@
-use sqlx::PgPool;
+use sqlx::PgConnection;
 
 use crate::config::SettingsRow;
+use crate::config::shown::{Field, Shown};
 
 #[derive(Debug, Clone, sqlx::FromRow)]
 pub struct TempVoiceSettingsRow {
@@ -11,6 +12,7 @@ pub struct TempVoiceSettingsRow {
 }
 
 impl SettingsRow for TempVoiceSettingsRow {
+    const LABEL: &'static str = "Temp voice";
     const TABLE: &'static str = "temp_voice_settings";
 
     fn empty(guild_id: i64) -> Self {
@@ -22,8 +24,16 @@ impl SettingsRow for TempVoiceSettingsRow {
         }
     }
 
+    fn shown(&self) -> Vec<Field> {
+        vec![
+            ("Category", Shown::channel(self.temp_voice_category)),
+            ("Creator channel", Shown::channel(self.temp_voice_creator_channel)),
+            ("Persistent roles", Shown::roles(&self.persistent_role_ids)),
+        ]
+    }
+
     async fn select(
-        pool: &PgPool,
+        conn: &mut PgConnection,
         guild_id: i64,
     ) -> Result<Option<Self>, sqlx::Error> {
         sqlx::query_as!(
@@ -35,11 +45,11 @@ impl SettingsRow for TempVoiceSettingsRow {
             "#,
             guild_id
         )
-        .fetch_optional(pool)
+        .fetch_optional(conn)
         .await
     }
 
-    async fn upsert(&self, pool: &PgPool) -> Result<Self, sqlx::Error> {
+    async fn upsert(&self, conn: &mut PgConnection) -> Result<Self, sqlx::Error> {
         sqlx::query_as!(
             Self,
             r#"
@@ -57,7 +67,7 @@ impl SettingsRow for TempVoiceSettingsRow {
             self.temp_voice_creator_channel,
             &self.persistent_role_ids
         )
-        .fetch_one(pool)
+        .fetch_one(conn)
         .await
     }
 }

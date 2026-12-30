@@ -186,7 +186,14 @@ async fn a_source_follows_all_until_it_gets_its_own_choice(pool: PgPool) {
     setup(&pool, &[("all", Some(70))]).await;
     let mut conn = pool.acquire().await.unwrap();
 
-    for source in [Source::Infractions, Source::Honeypot, Source::Marketplace] {
+    for source in [
+        Source::Infractions,
+        Source::Honeypot,
+        Source::RoleGrants,
+        Source::Tickets,
+        Source::Settings,
+        Source::Marketplace,
+    ] {
         for (choice, to) in [
             (Choice::Channel(71), Some(71)),
             (Choice::Off, None),

@@ -1,6 +1,7 @@
-use sqlx::PgPool;
+use sqlx::PgConnection;
 
 use crate::config::SettingsRow;
+use crate::config::shown::{Field, Shown};
 use crate::entitlement::Tier;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -71,6 +72,7 @@ impl GreetingsSettingsRow {
 }
 
 impl SettingsRow for GreetingsSettingsRow {
+    const LABEL: &'static str = "Greetings";
     const TABLE: &'static str = "greetings_settings";
 
     fn empty(guild_id: i64) -> Self {
@@ -83,8 +85,17 @@ impl SettingsRow for GreetingsSettingsRow {
         }
     }
 
+    fn shown(&self) -> Vec<Field> {
+        vec![
+            ("Good morning message", Shown::hidden(self.morning_message.as_deref())),
+            ("Good night message", Shown::hidden(self.night_message.as_deref())),
+            ("Per-member cooldown", Shown::seconds(self.user_cooldown_secs)),
+            ("Server-wide cooldown", Shown::seconds(self.guild_cooldown_secs)),
+        ]
+    }
+
     async fn select(
-        pool: &PgPool,
+        conn: &mut PgConnection,
         guild_id: i64,
     ) -> Result<Option<Self>, sqlx::Error> {
         sqlx::query_as!(
@@ -101,11 +112,11 @@ impl SettingsRow for GreetingsSettingsRow {
             "#,
             guild_id
         )
-        .fetch_optional(pool)
+        .fetch_optional(conn)
         .await
     }
 
-    async fn upsert(&self, pool: &PgPool) -> Result<Self, sqlx::Error> {
+    async fn upsert(&self, conn: &mut PgConnection) -> Result<Self, sqlx::Error> {
         sqlx::query_as!(
             Self,
             r#"
@@ -133,7 +144,7 @@ impl SettingsRow for GreetingsSettingsRow {
             self.user_cooldown_secs,
             self.guild_cooldown_secs
         )
-        .fetch_one(pool)
+        .fetch_one(conn)
         .await
     }
 }

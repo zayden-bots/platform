@@ -1,6 +1,7 @@
-use sqlx::PgPool;
+use sqlx::PgConnection;
 
 use crate::config::SettingsRow;
+use crate::config::shown::{Field, Shown};
 
 #[derive(Debug, Clone, sqlx::FromRow)]
 pub struct HoneypotSettingsRow {
@@ -45,6 +46,7 @@ impl HoneypotSettingsRow {
 }
 
 impl SettingsRow for HoneypotSettingsRow {
+    const LABEL: &'static str = "Honeypot";
     const TABLE: &'static str = "honeypot_settings";
 
     fn empty(guild_id: i64) -> Self {
@@ -58,8 +60,18 @@ impl SettingsRow for HoneypotSettingsRow {
         }
     }
 
+    fn shown(&self) -> Vec<Field> {
+        vec![
+            ("Honeypot channel", Shown::channel(self.channel_id)),
+            ("Purge window", Shown::seconds(self.purge_seconds)),
+            ("Infraction points per hit", Shown::plain(self.points)),
+            ("Exempt admins", Shown::switch(self.exempt_admins)),
+            ("Exempt role", Shown::role(self.exempt_role_id)),
+        ]
+    }
+
     async fn select(
-        pool: &PgPool,
+        conn: &mut PgConnection,
         guild_id: i64,
     ) -> Result<Option<Self>, sqlx::Error> {
         sqlx::query_as!(
@@ -72,11 +84,11 @@ impl SettingsRow for HoneypotSettingsRow {
             "#,
             guild_id
         )
-        .fetch_optional(pool)
+        .fetch_optional(conn)
         .await
     }
 
-    async fn upsert(&self, pool: &PgPool) -> Result<Self, sqlx::Error> {
+    async fn upsert(&self, conn: &mut PgConnection) -> Result<Self, sqlx::Error> {
         sqlx::query_as!(
             Self,
             r#"
@@ -101,7 +113,7 @@ impl SettingsRow for HoneypotSettingsRow {
             self.purge_seconds,
             self.points
         )
-        .fetch_one(pool)
+        .fetch_one(conn)
         .await
     }
 }

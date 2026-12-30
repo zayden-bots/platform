@@ -1,6 +1,7 @@
-use sqlx::PgPool;
+use sqlx::PgConnection;
 
 use crate::config::SettingsRow;
+use crate::config::shown::{Field, Shown};
 
 #[derive(Debug, Clone, sqlx::FromRow)]
 pub struct LfgSettingsRow {
@@ -11,6 +12,7 @@ pub struct LfgSettingsRow {
 }
 
 impl SettingsRow for LfgSettingsRow {
+    const LABEL: &'static str = "LFG";
     const TABLE: &'static str = "lfg_settings";
 
     fn empty(guild_id: i64) -> Self {
@@ -22,8 +24,16 @@ impl SettingsRow for LfgSettingsRow {
         }
     }
 
+    fn shown(&self) -> Vec<Field> {
+        vec![
+            ("LFG channel", Shown::channel(self.lfg_channel_id)),
+            ("LFG role", Shown::role(self.lfg_role_id)),
+            ("Scheduled thread", Shown::channel(self.lfg_scheduled_thread_id)),
+        ]
+    }
+
     async fn select(
-        pool: &PgPool,
+        conn: &mut PgConnection,
         guild_id: i64,
     ) -> Result<Option<Self>, sqlx::Error> {
         sqlx::query_as!(
@@ -35,11 +45,11 @@ impl SettingsRow for LfgSettingsRow {
             "#,
             guild_id
         )
-        .fetch_optional(pool)
+        .fetch_optional(conn)
         .await
     }
 
-    async fn upsert(&self, pool: &PgPool) -> Result<Self, sqlx::Error> {
+    async fn upsert(&self, conn: &mut PgConnection) -> Result<Self, sqlx::Error> {
         sqlx::query_as!(
             Self,
             r#"
@@ -57,7 +67,7 @@ impl SettingsRow for LfgSettingsRow {
             self.lfg_role_id,
             self.lfg_scheduled_thread_id
         )
-        .fetch_one(pool)
+        .fetch_one(conn)
         .await
     }
 }

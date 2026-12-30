@@ -1,9 +1,10 @@
 use std::collections::BTreeMap;
 
-use sqlx::PgPool;
+use sqlx::PgConnection;
 use sqlx::types::Json;
 
 use crate::config::SettingsRow;
+use crate::config::shown::{Field, Shown};
 
 #[derive(Debug, Clone, sqlx::FromRow)]
 pub struct MarketSettingsRow {
@@ -45,6 +46,7 @@ impl MarketSettingsRow {
 }
 
 impl SettingsRow for MarketSettingsRow {
+    const LABEL: &'static str = "Marketplace";
     const TABLE: &'static str = "market_settings";
 
     fn empty(guild_id: i64) -> Self {
@@ -61,8 +63,23 @@ impl SettingsRow for MarketSettingsRow {
         }
     }
 
+    fn shown(&self) -> Vec<Field> {
+        let tags: Vec<_> =
+            self.tags.iter().map(|(key, id)| format!("{key}={id}")).collect();
+        let tags = (!tags.is_empty()).then(|| tags.join(","));
+        vec![
+            ("Forum", Shown::channel(self.forum_id)),
+            ("Trader role", Shown::role(self.trader_role_id)),
+            ("Role for reports", Shown::role(self.report_role_id)),
+            ("Days before access", Shown::plain(self.min_member_days)),
+            ("Posts per member in 24 hours", Shown::plain(self.daily_posts)),
+            ("Trial mode", Shown::switch(self.trial_mode)),
+            ("Forum tags", Shown::hidden(tags)),
+        ]
+    }
+
     async fn select(
-        pool: &PgPool,
+        conn: &mut PgConnection,
         guild_id: i64,
     ) -> Result<Option<Self>, sqlx::Error> {
         sqlx::query_as!(
@@ -76,11 +93,11 @@ impl SettingsRow for MarketSettingsRow {
             "#,
             guild_id
         )
-        .fetch_optional(pool)
+        .fetch_optional(conn)
         .await
     }
 
-    async fn upsert(&self, pool: &PgPool) -> Result<Self, sqlx::Error> {
+    async fn upsert(&self, conn: &mut PgConnection) -> Result<Self, sqlx::Error> {
         sqlx::query_as!(
             Self,
             r#"
@@ -112,7 +129,7 @@ impl SettingsRow for MarketSettingsRow {
             self.trial_mode,
             Json(&self.tags.0) as _
         )
-        .fetch_one(pool)
+        .fetch_one(conn)
         .await
     }
 }

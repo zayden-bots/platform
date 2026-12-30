@@ -18,8 +18,10 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::oneshot;
 use zayden_app::applications::{AppKind, ApplicationStore, NewApplication, Slot};
+use zayden_app::mod_log::{self, Choice, LOG_TASK, LogPayload, choose};
 use zayden_app::parents::ensure_guild;
 use zayden_app::role_grants::{self, Note, Outcome, RuleRef, Source};
+use zayden_app::tasks::ScheduledTasks;
 use zayden_core::roles::{Progress, below, ceiling, reconcile, refusal};
 use zayden_core::{
     Give,
@@ -395,7 +397,7 @@ async fn placed(
     .await
     .expect("the claim runs")
     .expect("the role is free to claim");
-    role_grants::settle(pool, &claim, Outcome::Placed)
+    role_grants::settle(pool, &claim, Outcome::Placed, None)
         .await
         .expect("the claim settles");
     discord.member(user, &[role]);
@@ -799,4 +801,162 @@ async fn check_assignable_checks_the_invoker(pool: PgPool) {
 
     let owner = invoker(OWNER, Permissions::MANAGE_ROLES);
     check(&owner, HIGH).await.unwrap();
+}
+
+#[expect(
+    clippy::expect_used,
+    reason = "a free helper sits outside the #[test] items clippy.toml exempts"
+)]
+async fn log_roles(pool: &PgPool, discord: &Discord, choice: Choice) {
+    let mut conn = pool.acquire().await.expect("a connection");
+    let guild = as_i64(discord.guild.get());
+    choose(&mut conn, guild, mod_log::Source::RoleGrants, choice)
+        .await
+        .expect("the channel is stored");
+}
+
+/// The title and the text of every entry that waits, in the order of the changes.
+#[expect(
+    clippy::expect_used,
+    reason = "a free helper sits outside the #[test] items clippy.toml exempts"
+)]
+async fn logged(pool: &PgPool) -> Vec<(String, String)> {
+    let mut tasks = ScheduledTasks::claim_due(pool, APP, &[LOG_TASK], 20)
+        .await
+        .expect("the claim runs");
+    tasks.sort_by_key(|task| task.id);
+    tasks
+        .iter()
+        .filter_map(|task| task.payload::<LogPayload>().ok())
+        .filter_map(|entry| {
+            let embed = entry.message.pointer("/embeds/0")?;
+            let part = |name| Some(embed.get(name)?.as_str()?.to_owned());
+            Some((part("title")?, part("description")?))
+        })
+        .collect()
+}
+
+fn told(title: &str, user: u64, role: u64, why: &str) -> (String, String) {
+    let text = format!(
+        "**Member:** <@{user}> (`{user}`)\n**Role:** <@&{role}> (`{role}`)\n**Why:** {why}"
+    );
+    (title.to_owned(), text)
+}
+
+#[sqlx::test(migrator = "schema::MIGRATOR")]
+async fn a_run_logs_the_roles_it_changed_and_no_others(pool: PgPool) {
+    let discord = setup(&pool, 120).await;
+    log_roles(&pool, &discord, Choice::Channel(70)).await;
+    let ended = discord.rule(Source::Podium, "1");
+    placed(&discord, &pool, ended, LOW, 1).await;
+    // Member 2 left the server with the role.
+    placed(&discord, &pool, ended, LOW, 2).await;
+    lock(&discord.state).members.remove(&2);
+    release(&pool, ended).await;
+    discord.member(3, &[]);
+    discord.member(4, &[MID]);
+    grant(&pool, discord.rule(Source::Milestone, "2"), MID, &[3, 4, 5]).await;
+
+    discord.run(&pool).await;
+
+    assert_eq!(logged(&pool).await, [
+        told("Role taken away", 1, LOW, "Role rule no longer applies"),
+        told("Role given", 3, MID, "Milestone reached"),
+    ]);
+    discord.run(&pool).await;
+    assert_eq!(logged(&pool).await, []);
+}
+
+#[sqlx::test(migrator = "schema::MIGRATOR")]
+async fn a_change_settled_by_someone_else_is_not_logged(pool: PgPool) {
+    let discord = setup(&pool, 121).await;
+    log_roles(&pool, &discord, Choice::Channel(70)).await;
+    let rule = discord.rule(Source::Podium, "1");
+    grant(&pool, rule, LOW, &[1]).await;
+    let (guild, role) = (rule.guild, as_i64(LOW));
+    let claim = role_grants::claim_add(&pool, guild, rule.slot, 1, role)
+        .await
+        .unwrap()
+        .unwrap();
+    let settle = async || {
+        let entry = json!({ "embeds": [{ "title": "t", "description": "d" }] });
+        role_grants::settle(&pool, &claim, Outcome::Placed, Some(entry))
+            .await
+            .unwrap();
+        logged(&pool).await.len()
+    };
+
+    assert_eq!(settle().await, 1);
+    assert_eq!(settle().await, 0);
+}
+
+#[sqlx::test(migrator = "schema::MIGRATOR")]
+async fn a_refused_role_is_logged_once(pool: PgPool) {
+    let discord = setup(&pool, 122).await;
+    let rule = discord.rule(Source::Reaction, "1");
+    let give = async |user, role| {
+        grant_now(&discord.http, &pool, ME, rule, Give {
+            user: UserId::new(user),
+            role: RoleId::new(role),
+            held: Some(&[]),
+            reason: None,
+        })
+        .await
+    };
+
+    // While the log is off nothing counts as logged.
+    assert!(give(1, ABOVE_BOT).await.is_err());
+    log_roles(&pool, &discord, Choice::Channel(70)).await;
+    for user in [1, 1, 2] {
+        assert!(give(user, ABOVE_BOT).await.is_err());
+        lock(&discord.state).calls.clear();
+    }
+    grant(&pool, discord.rule(Source::Milestone, "2"), ABOVE_BOT, &[3]).await;
+    discord.run(&pool).await;
+
+    let entries = logged(&pool).await;
+    let [(title, text)] = entries.as_slice() else {
+        panic!("{entries:?}");
+    };
+    assert_eq!(title, "Role not given");
+    assert!(text.starts_with(&told("", 1, ABOVE_BOT, "Reaction role").1), "{text}");
+    assert!(
+        text.contains("**Problem:** That role isn't below my highest role."),
+        "{text}"
+    );
+}
+
+#[sqlx::test(migrator = "schema::MIGRATOR")]
+async fn only_a_lasting_refusal_from_discord_is_logged(pool: PgPool) {
+    let discord = setup(&pool, 123).await;
+    log_roles(&pool, &discord, Choice::Channel(70)).await;
+    let rule = discord.rule(Source::Verify, "verify");
+    discord.member(1, &[LOW]);
+    let (user, role) = (UserId::new(1), RoleId::new(LOW));
+    let strip = async || strip_now(&discord.http, &pool, rule, user, role).await;
+
+    discord.fail(Route::Remove, 500);
+    assert!(strip().await.is_err());
+    assert_eq!(logged(&pool).await, []);
+    sqlx::query!("DELETE FROM role_placements").execute(&pool).await.unwrap();
+
+    discord.fail(Route::Remove, 404);
+    assert!(!strip().await.unwrap());
+    assert_eq!(logged(&pool).await, []);
+
+    discord.fail(Route::Remove, 403);
+    assert!(strip().await.is_err());
+    let entries = logged(&pool).await;
+    assert_eq!(entries.len(), 1, "{entries:?}");
+    assert_eq!(entries[0].0, "Role not taken away");
+    assert!(
+        entries[0].1.contains("I need the Manage Roles permission"),
+        "{}",
+        entries[0].1
+    );
+
+    discord.heal();
+    assert!(strip().await.unwrap());
+    let taken = told("Role taken away", 1, LOW, "Verified user");
+    assert_eq!(logged(&pool).await, [taken]);
 }

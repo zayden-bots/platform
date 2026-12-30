@@ -50,15 +50,16 @@ async fn update_seeds_the_guilds_row_for_an_unseen_guild(
     pool: PgPool,
 ) -> sqlx::Result<()> {
     let saved = store::<HoneypotSettingsRow>(&pool)
-        .update(GUILD, |row| row.channel_id = Some(CHANNEL))
+        .update_unlogged(GUILD, |row| row.channel_id = Some(CHANNEL))
         .await?;
 
     assert_eq!(saved.channel_id, Some(CHANNEL));
 
     // Round-trip past the store's cache — the write really landed in Postgres,
     // rather than the cache masking a failed upsert.
-    let row =
-        HoneypotSettingsRow::select(&pool, GUILD).await?.expect("settings row");
+    let row = HoneypotSettingsRow::select(&mut pool.acquire().await.unwrap(), GUILD)
+        .await?
+        .expect("settings row");
     assert_eq!(row.channel_id, Some(CHANNEL));
 
     Ok(())
@@ -74,7 +75,7 @@ async fn the_seed_belongs_to_the_store_not_the_row(
     pool: PgPool,
 ) -> sqlx::Result<()> {
     let saved = store::<LfgSettingsRow>(&pool)
-        .update(GUILD, |row| row.lfg_channel_id = Some(CHANNEL))
+        .update_unlogged(GUILD, |row| row.lfg_channel_id = Some(CHANNEL))
         .await?;
 
     assert_eq!(saved.lfg_channel_id, Some(CHANNEL));
@@ -93,19 +94,23 @@ async fn repeated_seeds_never_disturb_existing_rows(
 ) -> sqlx::Result<()> {
     let honeypot = store::<HoneypotSettingsRow>(&pool);
 
-    honeypot.update(GUILD, |row| row.channel_id = Some(CHANNEL)).await?;
+    honeypot.update_unlogged(GUILD, |row| row.channel_id = Some(CHANNEL)).await?;
     store::<LfgSettingsRow>(&pool)
-        .update(GUILD, |row| row.lfg_channel_id = Some(CHANNEL))
+        .update_unlogged(GUILD, |row| row.lfg_channel_id = Some(CHANNEL))
         .await?;
-    honeypot.update(GUILD, |row| row.exempt_admins = true).await?;
+    honeypot.update_unlogged(GUILD, |row| row.exempt_admins = true).await?;
 
     // Read from the table, not the cache: a clobbering seed would have cascaded
     // both of these away, and the store's cache would still be serving them.
-    let hp = HoneypotSettingsRow::select(&pool, GUILD).await?.expect("honeypot row");
+    let hp = HoneypotSettingsRow::select(&mut pool.acquire().await.unwrap(), GUILD)
+        .await?
+        .expect("honeypot row");
     assert_eq!(hp.channel_id, Some(CHANNEL), "earlier write survived");
     assert!(hp.exempt_admins, "later write applied");
 
-    let lfg = LfgSettingsRow::select(&pool, GUILD).await?.expect("lfg row");
+    let lfg = LfgSettingsRow::select(&mut pool.acquire().await.unwrap(), GUILD)
+        .await?
+        .expect("lfg row");
     assert_eq!(lfg.lfg_channel_id, Some(CHANNEL), "other table survived");
 
     Ok(())
@@ -123,7 +128,7 @@ async fn an_already_seeded_guild_still_updates(pool: PgPool) -> sqlx::Result<()>
     .await?;
 
     let saved = store::<HoneypotSettingsRow>(&pool)
-        .update(GUILD, |row| row.channel_id = Some(CHANNEL))
+        .update_unlogged(GUILD, |row| row.channel_id = Some(CHANNEL))
         .await?;
 
     assert_eq!(saved.channel_id, Some(CHANNEL));

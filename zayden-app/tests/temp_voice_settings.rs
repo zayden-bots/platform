@@ -15,10 +15,15 @@ async fn persistent_roles_survive_saving_the_channels(
     let untouched = store.get(GUILD).await?;
     assert_eq!(untouched.persistent_role_ids, Vec::<i64>::new());
 
-    store.update(GUILD, |row| row.persistent_role_ids = vec![200, 201]).await?;
-    store.update(GUILD, |row| row.temp_voice_category = Some(102)).await?;
+    store
+        .update_unlogged(GUILD, |row| row.persistent_role_ids = vec![200, 201])
+        .await?;
+    store.update_unlogged(GUILD, |row| row.temp_voice_category = Some(102)).await?;
 
-    let row = TempVoiceSettingsRow::select(&pool, GUILD).await?.unwrap();
+    let row =
+        TempVoiceSettingsRow::select(&mut pool.acquire().await.unwrap(), GUILD)
+            .await?
+            .unwrap();
     assert_eq!(row.persistent_role_ids, [200, 201]);
     assert_eq!(row.temp_voice_category, Some(102));
 

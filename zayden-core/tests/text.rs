@@ -86,6 +86,17 @@ fn truncating_inside_a_fence_closes_it_before_the_ellipsis() {
 }
 
 #[test]
+fn closing_a_fence_stays_within_the_limit() {
+    let content = format!("intro\n```rust\n{}\n```", "x".repeat(300));
+    for limit in 20..200 {
+        let out = truncate(&content, limit, "…");
+
+        assert!(out.chars().count() <= limit, "{limit}: {out}");
+        assert!(out.matches("```").count().is_multiple_of(2), "{limit}: {out}");
+    }
+}
+
+#[test]
 fn escape_markdown_escapes_specials() {
     assert_eq!(zayden_core::text::escape_markdown("[a](b)*"), "\\[a\\]\\(b\\)\\*");
     assert_eq!(zayden_core::text::escape_markdown("plain"), "plain");

@@ -1,0 +1,89 @@
+use std::fmt::Display;
+
+const MAX_CODE: usize = 50;
+
+pub type Field = (&'static str, Shown);
+
+#[derive(Clone, PartialEq, Eq)]
+pub enum Shown {
+    Plain(String),
+    Hidden(Option<String>),
+}
+
+fn mention(prefix: &str, id: i64) -> String {
+    format!("<{prefix}{}>", id.cast_unsigned())
+}
+
+fn optional(prefix: &str, id: Option<i64>) -> Shown {
+    Shown::Plain(id.map_or_else(|| "none".to_owned(), |id| mention(prefix, id)))
+}
+
+impl Shown {
+    #[must_use]
+    pub fn channel(id: Option<i64>) -> Self {
+        optional("#", id)
+    }
+
+    #[must_use]
+    pub fn role(id: Option<i64>) -> Self {
+        optional("@&", id)
+    }
+
+    #[must_use]
+    pub fn roles(ids: &[i64]) -> Self {
+        if ids.is_empty() {
+            return optional("@&", None);
+        }
+        let roles: Vec<_> = ids.iter().map(|id| mention("@&", *id)).collect();
+        Self::Plain(roles.join(", "))
+    }
+
+    #[must_use]
+    pub fn switch(on: bool) -> Self {
+        Self::plain(if on { "on" } else { "off" })
+    }
+
+    /// Printed as it is, so never for text that someone typed.
+    #[must_use]
+    pub fn plain(value: impl Display) -> Self {
+        Self::Plain(value.to_string())
+    }
+
+    #[must_use]
+    pub fn seconds(seconds: i32) -> Self {
+        Self::Plain(format!("{seconds} seconds"))
+    }
+
+    #[must_use]
+    pub fn code(text: &str) -> Self {
+        let text: String = text
+            .chars()
+            .filter(|c| *c != '`' && !c.is_control())
+            .take(MAX_CODE)
+            .collect();
+        Self::Plain(format!("`{text}`"))
+    }
+
+    #[must_use]
+    pub fn hidden(value: Option<impl Display>) -> Self {
+        Self::Hidden(value.map(|value| value.to_string()))
+    }
+
+    fn change(&self, new: &Self) -> String {
+        match (self, new) {
+            (Self::Plain(old), Self::Plain(new)) => format!("{old} → {new}"),
+            (Self::Hidden(None), Self::Hidden(Some(_))) => "set".to_owned(),
+            (Self::Hidden(Some(_)), Self::Hidden(None)) => "removed".to_owned(),
+            (Self::Hidden(_), _) | (_, Self::Hidden(_)) => "changed".to_owned(),
+        }
+    }
+}
+
+#[must_use]
+pub fn changes(old: &[Field], new: &[Field]) -> Vec<String> {
+    old.iter()
+        .zip(new)
+        .filter(|((_, old), (_, new))| old != new)
+        .map(|((label, old), (_, new))| format!("**{label}:** {}", old.change(new)))
+        .collect()
+}

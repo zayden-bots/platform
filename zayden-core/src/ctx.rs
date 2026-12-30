@@ -13,10 +13,12 @@ use serenity::all::{
     ResolvedValue,
 };
 use zayden_app::config::BotConfig;
+use zayden_app::mod_log::Editor;
 use zayden_app::state::AppState;
 
 use crate::Identity;
 use crate::capability::Capabilities;
+use crate::snowflake::as_i64;
 
 pub struct ModuleCtx<'a> {
     pub app: &'a Arc<AppState>,
@@ -88,6 +90,12 @@ impl InvocationCtx<'_> {
     #[must_use]
     pub fn options(&self) -> Vec<ResolvedOption<'_>> {
         strip_levels(self.interaction.data.options(), self.depth)
+    }
+
+    #[must_use]
+    pub fn editor(&self) -> Editor {
+        let user = as_i64(self.interaction.user().id.get());
+        Editor { user, slot: self.me.slot }
     }
 }
 

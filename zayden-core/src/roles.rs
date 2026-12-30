@@ -3,9 +3,21 @@ use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
 use moka::future::Cache;
-use serenity::all::{GuildId, Http, Member, Permissions, Role, RoleId, UserId};
+use serde_json::Value;
+use serenity::all::{
+    Colour,
+    GuildId,
+    Http,
+    Member,
+    Permissions,
+    Role,
+    RoleId,
+    UserId,
+};
 use sqlx::PgPool;
 use tracing::{debug, warn};
+use zayden_app::applications::Slot;
+use zayden_app::mod_log::Source;
 use zayden_app::role_grants::{
     self,
     Change,
@@ -18,9 +30,11 @@ use zayden_app::role_grants::{
 
 use crate::error::Respond;
 use crate::identity::Identity;
+use crate::mod_log::{self, Entry};
 use crate::retry::is_transient;
 use crate::snowflake::{as_i64, as_u64};
 use crate::staff::{can_manage_roles, is_safe_role};
+use crate::text::escape_markdown;
 use crate::tier::guild_owner;
 
 /// Discord allows about ten role changes per ten seconds in one guild.
@@ -28,11 +42,79 @@ const CHANGES_PER_RUN: i64 = 10;
 const ROLES_TTL: Duration = Duration::from_secs(30);
 const ROLES_CAPACITY: u64 = 1_024;
 const REMOVAL_REASON: &str = "Role rule no longer applies";
+const REFUSAL_TTL: Duration = Duration::from_hours(1);
+const REFUSAL_CAPACITY: u64 = 4_096;
 
 static ROLES: LazyLock<Cache<(GuildId, UserId), Arc<GuildRoles>>> =
     LazyLock::new(|| {
         Cache::builder().time_to_live(ROLES_TTL).max_capacity(ROLES_CAPACITY).build()
     });
+
+static REFUSALS: LazyLock<Cache<(i64, Slot, i64, Step), ()>> = LazyLock::new(|| {
+    Cache::builder().time_to_live(REFUSAL_TTL).max_capacity(REFUSAL_CAPACITY).build()
+});
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum Step {
+    Give,
+    Take,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct Logged<'a> {
+    guild: i64,
+    slot: Slot,
+    user: i64,
+    role: i64,
+    step: Step,
+    reason: &'a str,
+}
+
+impl Logged<'_> {
+    fn entry(&self, title: &'static str) -> Entry {
+        let role = as_u64(self.role);
+        Entry::new(title)
+            .member("Member", self.user)
+            .line("Role", format!("<@&{role}> (`{role}`)"))
+            .line("Why", escape_markdown(self.reason))
+    }
+
+    fn done(&self) -> sqlx::Result<Value> {
+        mod_log::quiet(&self.entry(match self.step {
+            Step::Give => "Role given",
+            Step::Take => "Role taken away",
+        }))
+    }
+
+    async fn refused(&self, pool: &PgPool, error: &RoleError) {
+        let key = (self.guild, self.slot, self.role, self.step);
+        if REFUSALS.contains_key(&key) {
+            return;
+        }
+        let problem = error.user_message();
+        let entry = self
+            .entry(match self.step {
+                Step::Give => "Role not given",
+                Step::Take => "Role not taken away",
+            })
+            .colour(Colour::ORANGE)
+            .line("Problem", problem.as_deref().unwrap_or("Discord refused it."))
+            .body("-# Logged once an hour at most for each role.");
+        match self.write(pool, &entry).await {
+            Ok(true) => REFUSALS.insert(key, ()).await,
+            Ok(false) => {},
+            Err(error) => warn!(?error, ?self, "refused role not logged"),
+        }
+    }
+
+    async fn write(&self, pool: &PgPool, entry: &Entry) -> sqlx::Result<bool> {
+        let mut conn = pool.acquire().await?;
+        let step = self.step;
+        let key = format!("refused:{step:?}:{}:{}", self.role, self.slot.as_str());
+        let (guild, slot, source) = (self.guild, self.slot, Source::RoleGrants);
+        mod_log::write(&mut conn, guild, slot, source, &key, entry.post()).await
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RoleFacts {
@@ -96,7 +178,6 @@ pub const fn below(position: i16, ceiling: i16) -> bool {
     position < ceiling
 }
 
-/// The highest position among the `held` roles; 0 without any.
 #[must_use]
 pub fn ceiling(held: &[u64], roles: &[RoleFacts]) -> i16 {
     roles
@@ -107,8 +188,6 @@ pub fn ceiling(held: &[u64], roles: &[RoleFacts]) -> i16 {
         .unwrap_or(0)
 }
 
-/// Why the bot may not hand out `role`. `invoker_ceiling` is the highest role of the
-/// person setting it up; `None` when no such limit applies.
 #[must_use]
 pub const fn refusal(
     guild: u64,
@@ -180,12 +259,10 @@ fn ids(roles: &[RoleId]) -> Vec<u64> {
     roles.iter().map(|role| role.get()).collect()
 }
 
-/// Call when the guild's roles changed.
 pub async fn forget_guild_roles(guild: GuildId, bot: UserId) {
     ROLES.invalidate(&(guild, bot)).await;
 }
 
-/// Checks a role that `invoker` wants the bot to hand out.
 pub async fn check_assignable(
     http: &Http,
     guild: GuildId,
@@ -235,13 +312,10 @@ fn denied(error: serenity::Error) -> RoleError {
 pub struct Give<'a> {
     pub user: UserId,
     pub role: RoleId,
-    /// The member's current roles; fetched when `None`.
     pub held: Option<&'a [RoleId]>,
-    /// For the server's audit log, when the rule's source says too little.
     pub reason: Option<&'a str>,
 }
 
-/// Gives the role at once and records why. On an error nothing is recorded.
 pub async fn grant_now(
     http: &Http,
     pool: &PgPool,
@@ -251,12 +325,23 @@ pub async fn grant_now(
 ) -> Result<Granted, RoleError> {
     let Give { user, role, held, reason } = give;
     let guild = GuildId::new(as_u64(rule.guild));
+    let (user_id, role_id) = (as_i64(user.get()), as_i64(role.get()));
+    let reason = reason.unwrap_or_else(|| rule.source.audit_reason());
+    let logged = Logged {
+        guild: rule.guild,
+        slot: rule.slot,
+        user: user_id,
+        role: role_id,
+        step: Step::Give,
+        reason,
+    };
     let roles = GuildRoles::cached(http, guild, me.user_id).await?;
     if let Some(refusal) = roles.refusal(role, None) {
-        return Err(refusal.into());
+        let error = refusal.into();
+        logged.refused(pool, &error).await;
+        return Err(error);
     }
 
-    let (user_id, role_id) = (as_i64(user.get()), as_i64(role.get()));
     let has_role = match held {
         Some(held) => held.contains(&role),
         None => http.get_member(guild, user).await?.roles.contains(&role),
@@ -270,27 +355,30 @@ pub async fn grant_now(
     else {
         return Ok(Granted::Queued);
     };
-    let reason = reason.or_else(|| Some(rule.source.audit_reason()));
-    match http.add_member_role(guild, user, role, reason).await {
+    match http.add_member_role(guild, user, role, Some(reason)).await {
         Ok(()) => {
-            role_grants::settle(pool, &claim, Outcome::Placed).await?;
+            let entry = Some(logged.done()?);
+            role_grants::settle(pool, &claim, Outcome::Placed, entry).await?;
             Ok(Granted::Placed)
         },
         Err(error) => {
             role_grants::withdraw(pool, rule, role_id, user_id).await?;
             // After a transient error the role may be on the member: the row stays
             // `adding`, and a later run removes the role.
-            if !is_transient(&error) {
-                role_grants::settle(pool, &claim, Outcome::Removed).await?;
+            let lasting = !is_transient(&error);
+            if lasting {
+                role_grants::settle(pool, &claim, Outcome::Removed, None).await?;
             }
-            Err(denied(error))
+            let gone = status(&error) == Some(404);
+            let error = denied(error);
+            if lasting && !gone {
+                logged.refused(pool, &error).await;
+            }
+            Err(error)
         },
     }
 }
 
-/// Ends the grant and takes the role away, unless another rule wants it or the
-/// member had it before Zayden gave it. Works for roles given before grants were
-/// recorded.
 pub async fn strip_now(
     http: &Http,
     pool: &PgPool,
@@ -305,27 +393,40 @@ pub async fn strip_now(
     };
 
     let guild = GuildId::new(as_u64(rule.guild));
-    let reason = Some(rule.source.audit_reason());
-    let Err(error) = http.remove_member_role(guild, user, role, reason).await else {
-        role_grants::settle(pool, &claim, Outcome::Removed).await?;
+    let reason = rule.source.audit_reason();
+    let logged = Logged {
+        guild: rule.guild,
+        slot: rule.slot,
+        user: user_id,
+        role: role_id,
+        step: Step::Take,
+        reason,
+    };
+    let removed = http.remove_member_role(guild, user, role, Some(reason)).await;
+    let Err(error) = removed else {
+        let entry = Some(logged.done()?);
+        role_grants::settle(pool, &claim, Outcome::Removed, entry).await?;
         return Ok(true);
     };
     if status(&error) == Some(404) {
-        role_grants::settle(pool, &claim, Outcome::Removed).await?;
+        role_grants::settle(pool, &claim, Outcome::Removed, None).await?;
         return Ok(false);
     }
-    if !is_transient(&error) {
-        role_grants::settle(pool, &claim, Outcome::RemoveRefused).await?;
+    let lasting = !is_transient(&error);
+    if lasting {
+        role_grants::settle(pool, &claim, Outcome::RemoveRefused, None).await?;
     }
-    Err(denied(error))
+    let error = denied(error);
+    if lasting {
+        logged.refused(pool, &error).await;
+    }
+    Err(error)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Progress {
     Done,
-    /// More changes are due.
     More,
-    /// Discord failed, or another change is still under way.
     Waiting,
 }
 
@@ -341,7 +442,16 @@ impl Run<'_> {
         self.roles.guild
     }
 
-    /// `false` when Discord should be tried again later.
+    const fn logged<'r>(
+        &self,
+        (user, role): (i64, i64),
+        step: Step,
+        reason: &'r str,
+    ) -> Logged<'r> {
+        let guild = as_i64(self.guild().get());
+        Logged { guild, slot: self.me.slot, user, role, step, reason }
+    }
+
     async fn apply(&self, change: &Change) -> sqlx::Result<bool> {
         let (guild, slot) = (as_i64(self.guild().get()), self.me.slot);
         let (user, role) = (change.user, change.role);
@@ -379,6 +489,9 @@ impl Run<'_> {
         if let Some(refusal) = self.roles.refusal(role_id, None) {
             debug!(%refusal, guild, user, role, "role not given");
             note(Note::AddRefused).await?;
+            self.logged((user, role), Step::Give, change.reason)
+                .refused(self.pool, &refusal.into())
+                .await;
             return Ok(true);
         }
         let member =
@@ -409,8 +522,6 @@ impl Run<'_> {
         }
     }
 
-    /// Finishes an add that was cut off. The role may have become off limits since,
-    /// so then nothing is given and what the member has is recorded.
     async fn resume(&self, claim: &Claim, reason: &str) -> sqlx::Result<bool> {
         let role = RoleId::new(as_u64(claim.role));
         let Some(refusal) = self.roles.refusal(role, None) else {
@@ -418,16 +529,24 @@ impl Run<'_> {
         };
         debug!(%refusal, ?claim, "role not given");
 
+        let logged = self.logged((claim.user, claim.role), Step::Give, reason);
         let user = UserId::new(as_u64(claim.user));
-        let outcome = match self.http.get_member(self.guild(), user).await {
-            Ok(member) if member.roles.contains(&role) => Outcome::Placed,
+        match self.http.get_member(self.guild(), user).await {
+            Ok(member) if member.roles.contains(&role) => {
+                let entry = Some(logged.done()?);
+                role_grants::settle(self.pool, claim, Outcome::Placed, entry)
+                    .await?;
+            },
             Err(error) if is_transient(&error) => {
                 warn!(?error, ?claim, "member lookup failed");
                 return Ok(false);
             },
-            Ok(_) | Err(_) => Outcome::AddRefused,
-        };
-        role_grants::settle(self.pool, claim, outcome).await?;
+            Ok(_) | Err(_) => {
+                role_grants::settle(self.pool, claim, Outcome::AddRefused, None)
+                    .await?;
+                logged.refused(self.pool, &refusal.into()).await;
+            },
+        }
         Ok(true)
     }
 
@@ -441,7 +560,8 @@ impl Run<'_> {
                 Some(reason),
             )
             .await;
-        self.finish(claim, added, Outcome::Placed, Outcome::AddRefused).await
+        let logged = self.logged((claim.user, claim.role), Step::Give, reason);
+        self.finish(claim, added, logged).await
     }
 
     async fn take(&self, claim: &Claim) -> sqlx::Result<bool> {
@@ -454,32 +574,42 @@ impl Run<'_> {
                 Some(REMOVAL_REASON),
             )
             .await;
-        let refused = match &removed {
-            Err(error) if status(error) == Some(404) => Outcome::Removed,
-            _ => Outcome::RemoveRefused,
-        };
-        self.finish(claim, removed, Outcome::Removed, refused).await
+        let logged =
+            self.logged((claim.user, claim.role), Step::Take, REMOVAL_REASON);
+        self.finish(claim, removed, logged).await
     }
 
     async fn finish(
         &self,
         claim: &Claim,
         result: serenity::Result<()>,
-        done: Outcome,
-        refused: Outcome,
+        logged: Logged<'_>,
     ) -> sqlx::Result<bool> {
-        let outcome = match result {
-            Ok(()) => done,
+        let (done, refused) = match logged.step {
+            Step::Give => (Outcome::Placed, Outcome::AddRefused),
+            Step::Take => (Outcome::Removed, Outcome::RemoveRefused),
+        };
+        let error = match result {
+            Ok(()) => {
+                let entry = Some(logged.done()?);
+                role_grants::settle(self.pool, claim, done, entry).await?;
+                return Ok(true);
+            },
             Err(error) if is_transient(&error) => {
                 warn!(?error, ?claim, "role change failed");
                 return Ok(false);
             },
-            Err(error) => {
-                debug!(?error, ?claim, "role change refused");
-                refused
-            },
+            Err(error) => error,
         };
-        role_grants::settle(self.pool, claim, outcome).await?;
+
+        debug!(?error, ?claim, "role change refused");
+        // The member left, so there is no role to take and nobody to give it to.
+        let gone = status(&error) == Some(404);
+        let outcome = if gone && logged.step == Step::Take { done } else { refused };
+        role_grants::settle(self.pool, claim, outcome, None).await?;
+        if !gone {
+            logged.refused(self.pool, &denied(error)).await;
+        }
         Ok(true)
     }
 }

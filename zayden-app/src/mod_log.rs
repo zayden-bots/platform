@@ -2,7 +2,7 @@ use std::collections::HashMap;
 
 use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Value, json};
 use sqlx::{PgConnection, PgExecutor};
 
 use crate::applications::Slot;
@@ -14,6 +14,7 @@ pub const LOG_TASK: &str = "platform.log";
 pub const KEEP_TRYING: SignedDuration = SignedDuration::from_hours(24);
 const RETRY: SignedDuration = SignedDuration::from_mins(1);
 const BACKOFF: u32 = 6;
+const BLURPLE: u32 = 0x0072_89da;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Source {
@@ -21,14 +22,20 @@ pub enum Source {
     All,
     Infractions,
     Honeypot,
+    RoleGrants,
+    Tickets,
+    Settings,
     Marketplace,
     MarketplaceReports,
 }
 
 impl Source {
-    pub const EACH: [Self; 4] = [
+    pub const EACH: [Self; 7] = [
         Self::Infractions,
         Self::Honeypot,
+        Self::RoleGrants,
+        Self::Tickets,
+        Self::Settings,
         Self::Marketplace,
         Self::MarketplaceReports,
     ];
@@ -39,6 +46,9 @@ impl Source {
             Self::All => "all",
             Self::Infractions => "infractions",
             Self::Honeypot => "honeypot",
+            Self::RoleGrants => "role_grants",
+            Self::Tickets => "tickets",
+            Self::Settings => "settings",
             Self::Marketplace => "marketplace",
             Self::MarketplaceReports => "marketplace.reports",
         }
@@ -50,6 +60,9 @@ impl Source {
             Self::All => "Main log",
             Self::Infractions => "Infractions",
             Self::Honeypot => "Honeypot",
+            Self::RoleGrants => "Roles",
+            Self::Tickets => "Tickets",
+            Self::Settings => "Settings",
             Self::Marketplace => "Marketplace",
             Self::MarketplaceReports => "Marketplace reports",
         }
@@ -59,12 +72,21 @@ impl Source {
     pub const fn follows(self) -> Option<Self> {
         match self {
             Self::All => None,
-            Self::Infractions | Self::Honeypot | Self::Marketplace => {
-                Some(Self::All)
-            },
+            Self::Infractions
+            | Self::Honeypot
+            | Self::RoleGrants
+            | Self::Tickets
+            | Self::Settings
+            | Self::Marketplace => Some(Self::All),
             Self::MarketplaceReports => Some(Self::Marketplace),
         }
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Editor {
+    pub user: i64,
+    pub slot: Slot,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -188,6 +210,44 @@ pub async fn write(
     };
     let key = format!("{}:{key}", source.as_str());
     send(conn, guild, slot, channel, &key, message).await
+}
+
+fn change_message(
+    title: &str,
+    by: i64,
+    head: &[(&str, &str)],
+    lines: &[String],
+) -> Value {
+    let id = by.cast_unsigned();
+    let mut text = vec![format!("**By:** <@{id}> (`{id}`)")];
+    text.extend(head.iter().map(|(label, value)| format!("**{label}:** {value}")));
+    if !lines.is_empty() {
+        text.push(String::new());
+        text.extend_from_slice(lines);
+    }
+    json!({
+        "embeds": [{
+            "title": title,
+            "description": text.join("\n"),
+            "color": BLURPLE,
+            "timestamp": Timestamp::now().to_string(),
+        }],
+        "allowed_mentions": { "parse": [] },
+    })
+}
+
+pub async fn write_change(
+    conn: &mut PgConnection,
+    guild: i64,
+    by: Editor,
+    key: &str,
+    title: &str,
+    head: &[(&str, &str)],
+    lines: &[String],
+) -> sqlx::Result<bool> {
+    let key = format!("{key}:{}", Timestamp::now().as_microsecond());
+    let message = change_message(title, by.user, head, lines);
+    write(conn, guild, by.slot, Source::Settings, &key, message).await
 }
 
 pub async fn send(

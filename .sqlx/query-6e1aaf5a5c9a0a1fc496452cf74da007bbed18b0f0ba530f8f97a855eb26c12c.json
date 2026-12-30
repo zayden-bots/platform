@@ -1,0 +1,12 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM role_placements",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": []
+  },
+  "hash": "6e1aaf5a5c9a0a1fc496452cf74da007bbed18b0f0ba530f8f97a855eb26c12c"
+}

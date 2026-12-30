@@ -8,7 +8,15 @@ use sqlx::PgPool;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use zayden_app::applications::{ApplicationStore, NewApplication, Slot};
-use zayden_app::mod_log::{Channels, Choice, LOG_TASK, LogPayload, Source};
+use zayden_app::mod_log::{
+    Channels,
+    Choice,
+    Editor,
+    LOG_TASK,
+    LogPayload,
+    Source,
+    write_change,
+};
 use zayden_app::parents::ensure_guild;
 use zayden_app::tasks::{ScheduledTasks, Task};
 use zayden_core::mod_log::{Entry, set_channels, test};
@@ -391,6 +399,36 @@ async fn a_test_goes_once_to_every_channel_in_use(pool: PgPool) {
     assert!(tests[0].1.contains("Marketplace, Marketplace reports"));
     assert!(!tests[0].1.contains("Honeypot"), "{}", tests[0].1);
     assert!(tests[1].1.contains("Infractions"), "{}", tests[1].1);
+}
+
+#[sqlx::test(migrator = "schema::MIGRATOR")]
+async fn a_changed_setting_is_laid_out_like_every_other_entry(pool: PgPool) {
+    register(&pool).await;
+    pick(&pool, &[(Source::All, Choice::Channel(70))]).await.unwrap();
+    entries(&pool).await;
+    let mut conn = pool.acquire().await.unwrap();
+    let by = Editor { user: 5, slot: Slot::Zayden };
+    let lines = ["**One:** a → b".to_owned(), "**Two:** c → d".to_owned()];
+    let head = [("Settings", "Family")];
+
+    write_change(&mut conn, GUILD, by, "key", "Settings changed", &head, &lines)
+        .await
+        .unwrap();
+
+    let task = ScheduledTasks::claim_due(&pool, APP, &[LOG_TASK], 1).await.unwrap();
+    let written = task[0].payload::<LogPayload>().unwrap().message;
+    let entry = Entry::new("Settings changed")
+        .member("By", 5)
+        .line("Settings", "Family")
+        .body(&lines.join("\n"));
+    let expected = serde_json::to_value(entry.post().to_message()).unwrap();
+    for part in ["title", "description", "color"] {
+        assert_eq!(written["embeds"][0][part], expected["embeds"][0][part]);
+        assert!(!written["embeds"][0][part].is_null(), "{written}");
+    }
+    let at = written["embeds"][0]["timestamp"].as_str().unwrap();
+    assert!(at.parse::<jiff::Timestamp>().is_ok(), "{at}");
+    assert_eq!(written["allowed_mentions"], json!({ "parse": [] }));
 }
 
 #[test]

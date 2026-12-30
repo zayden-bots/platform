@@ -48,6 +48,10 @@ pub async fn write_to(
     queue(conn, guild, slot, source, key, &post).await
 }
 
+pub(crate) fn quiet(entry: &Entry) -> sqlx::Result<Value> {
+    encode(&entry.post().allowed_mentions(CreateAllowedMentions::new()))
+}
+
 async fn queue(
     conn: &mut PgConnection,
     guild: i64,

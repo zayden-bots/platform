@@ -1,6 +1,7 @@
-use sqlx::PgPool;
+use sqlx::PgConnection;
 
 use crate::config::SettingsRow;
+use crate::config::shown::Field;
 
 #[derive(Debug, Clone, sqlx::FromRow)]
 pub struct TicketSettingsRow {
@@ -9,14 +10,20 @@ pub struct TicketSettingsRow {
 }
 
 impl SettingsRow for TicketSettingsRow {
+    const LABEL: &'static str = "Tickets";
     const TABLE: &'static str = "ticket_settings";
 
     fn empty(guild_id: i64) -> Self {
         Self { guild_id, thread_id: 0 }
     }
 
+    /// Its only column is a counter.
+    fn shown(&self) -> Vec<Field> {
+        Vec::new()
+    }
+
     async fn select(
-        pool: &PgPool,
+        conn: &mut PgConnection,
         guild_id: i64,
     ) -> Result<Option<Self>, sqlx::Error> {
         sqlx::query_as!(
@@ -28,11 +35,11 @@ impl SettingsRow for TicketSettingsRow {
             "#,
             guild_id
         )
-        .fetch_optional(pool)
+        .fetch_optional(conn)
         .await
     }
 
-    async fn upsert(&self, pool: &PgPool) -> Result<Self, sqlx::Error> {
+    async fn upsert(&self, conn: &mut PgConnection) -> Result<Self, sqlx::Error> {
         sqlx::query_as!(
             Self,
             r#"
@@ -46,7 +53,7 @@ impl SettingsRow for TicketSettingsRow {
             self.guild_id,
             self.thread_id
         )
-        .fetch_one(pool)
+        .fetch_one(conn)
         .await
     }
 }

@@ -1,6 +1,7 @@
-use sqlx::PgPool;
+use sqlx::PgConnection;
 
 use crate::config::SettingsRow;
+use crate::config::shown::{Field, Shown};
 
 #[derive(Debug, Clone, sqlx::FromRow)]
 pub struct JellyfinSettingsRow {
@@ -23,6 +24,7 @@ impl JellyfinSettingsRow {
 }
 
 impl SettingsRow for JellyfinSettingsRow {
+    const LABEL: &'static str = "Jellyfin";
     const TABLE: &'static str = "jellyfin_settings";
 
     fn empty(guild_id: i64) -> Self {
@@ -35,8 +37,17 @@ impl SettingsRow for JellyfinSettingsRow {
         }
     }
 
+    fn shown(&self) -> Vec<Field> {
+        vec![
+            ("Watch party channel", Shown::channel(self.party_channel_id)),
+            ("Game channel", Shown::channel(self.game_channel_id)),
+            ("Guests", Shown::switch(self.guests_enabled)),
+            ("Guests at once", Shown::plain(self.max_concurrent_guests)),
+        ]
+    }
+
     async fn select(
-        pool: &PgPool,
+        conn: &mut PgConnection,
         guild_id: i64,
     ) -> Result<Option<Self>, sqlx::Error> {
         sqlx::query_as!(
@@ -49,11 +60,11 @@ impl SettingsRow for JellyfinSettingsRow {
             "#,
             guild_id
         )
-        .fetch_optional(pool)
+        .fetch_optional(conn)
         .await
     }
 
-    async fn upsert(&self, pool: &PgPool) -> Result<Self, sqlx::Error> {
+    async fn upsert(&self, conn: &mut PgConnection) -> Result<Self, sqlx::Error> {
         sqlx::query_as!(
             Self,
             r#"
@@ -76,7 +87,7 @@ impl SettingsRow for JellyfinSettingsRow {
             self.guests_enabled,
             self.max_concurrent_guests
         )
-        .fetch_one(pool)
+        .fetch_one(conn)
         .await
     }
 }

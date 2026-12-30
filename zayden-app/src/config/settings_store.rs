@@ -2,28 +2,48 @@ use std::future::Future;
 use std::sync::Arc;
 
 use moka::future::Cache;
-use sqlx::PgPool;
+use sqlx::{PgConnection, PgPool};
 use tokio::sync::broadcast::error::RecvError;
 use tokio::sync::broadcast::{Receiver, Sender};
 use tracing::warn;
 
+use super::shown::{Field, changes};
 use crate::events::AppEvent;
+use crate::mod_log::{Editor, write_change};
 use crate::parents::ensure_guild;
 
 pub trait SettingsRow: Sized + Send + Sync + Clone + 'static {
     const TABLE: &'static str;
+    const LABEL: &'static str;
 
     fn empty(guild_id: i64) -> Self;
 
+    fn shown(&self) -> Vec<Field>;
+
     fn select(
-        pool: &PgPool,
+        conn: &mut PgConnection,
         guild_id: i64,
     ) -> impl Future<Output = Result<Option<Self>, sqlx::Error>> + Send;
 
     fn upsert(
         &self,
-        pool: &PgPool,
+        conn: &mut PgConnection,
     ) -> impl Future<Output = Result<Self, sqlx::Error>> + Send;
+}
+
+async fn lock(
+    conn: &mut PgConnection,
+    table: &str,
+    guild_id: i64,
+) -> sqlx::Result<()> {
+    sqlx::query!(
+        "SELECT pg_advisory_xact_lock(hashtextextended('settings:' || $1::text || ':' || $2::bigint::text, 0))",
+        table,
+        guild_id
+    )
+    .execute(conn)
+    .await?;
+    Ok(())
 }
 
 pub struct SettingsStore<Row: SettingsRow> {
@@ -47,7 +67,8 @@ impl<Row: SettingsRow> SettingsStore<Row> {
             return Ok(Some(cached));
         }
 
-        match Row::select(&self.db, guild_id).await? {
+        let mut conn = self.db.acquire().await?;
+        match Row::select(&mut conn, guild_id).await? {
             Some(row) => {
                 let entry = Arc::new(row);
                 self.cache.insert(guild_id, Arc::clone(&entry)).await;
@@ -64,13 +85,19 @@ impl<Row: SettingsRow> SettingsStore<Row> {
             .unwrap_or_else(|| Arc::new(Row::empty(guild_id))))
     }
 
-    async fn seed_guild(&self, guild_id: i64) -> Result<(), sqlx::Error> {
-        ensure_guild(&self.db, guild_id).await?;
-
-        Ok(())
+    pub async fn update<F>(
+        &self,
+        guild_id: i64,
+        by: Editor,
+        f: F,
+    ) -> Result<Arc<Row>, sqlx::Error>
+    where
+        F: FnOnce(&mut Row),
+    {
+        self.save(guild_id, Some(by), f).await
     }
 
-    pub async fn update<F>(
+    pub async fn update_unlogged<F>(
         &self,
         guild_id: i64,
         f: F,
@@ -78,15 +105,47 @@ impl<Row: SettingsRow> SettingsStore<Row> {
     where
         F: FnOnce(&mut Row),
     {
-        let mut row = self
-            .try_get(guild_id)
+        self.save(guild_id, None, f).await
+    }
+
+    async fn save<F>(
+        &self,
+        guild_id: i64,
+        by: Option<Editor>,
+        f: F,
+    ) -> Result<Arc<Row>, sqlx::Error>
+    where
+        F: FnOnce(&mut Row),
+    {
+        let mut tx = self.db.begin().await?;
+        lock(&mut tx, Row::TABLE, guild_id).await?;
+        // Not the cache, which another process can have made stale.
+        let old = Row::select(&mut tx, guild_id)
             .await?
-            .map_or_else(|| Row::empty(guild_id), |arc| (*arc).clone());
+            .unwrap_or_else(|| Row::empty(guild_id));
+        let mut row = old.clone();
         f(&mut row);
 
-        self.seed_guild(guild_id).await?;
-
-        let saved = row.upsert(&self.db).await?;
+        ensure_guild(&mut *tx, guild_id).await?;
+        let saved = row.upsert(&mut tx).await?;
+        if let Some(by) = by {
+            let lines = changes(&old.shown(), &saved.shown());
+            if !lines.is_empty() {
+                let head = [("Settings", Row::LABEL)];
+                let title = "Settings changed";
+                write_change(
+                    &mut tx,
+                    guild_id,
+                    by,
+                    Row::TABLE,
+                    title,
+                    &head,
+                    &lines,
+                )
+                .await?;
+            }
+        }
+        tx.commit().await?;
 
         let entry = Arc::new(saved);
         self.cache.insert(guild_id, Arc::clone(&entry)).await;

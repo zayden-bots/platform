@@ -1,6 +1,7 @@
-use sqlx::PgPool;
+use sqlx::PgConnection;
 
 use crate::config::SettingsRow;
+use crate::config::shown::{Field, Shown};
 
 pub const ARCHIVE_NEVER: i32 = -1;
 
@@ -21,6 +22,7 @@ pub struct SupportSettingsRow {
 }
 
 impl SettingsRow for SupportSettingsRow {
+    const LABEL: &'static str = "Support";
     const TABLE: &'static str = "support_settings";
 
     fn empty(guild_id: i64) -> Self {
@@ -40,8 +42,28 @@ impl SettingsRow for SupportSettingsRow {
         }
     }
 
+    fn shown(&self) -> Vec<Field> {
+        let archive = match self.solved_archive_secs {
+            ARCHIVE_NEVER => Shown::plain("never"),
+            seconds => Shown::seconds(seconds),
+        };
+        vec![
+            ("Support channel", Shown::channel(self.support_channel_id)),
+            ("Solved tag", Shown::hidden(self.solved_tag_id)),
+            ("Closed tag", Shown::hidden(self.closed_tag_id)),
+            ("Archive solved posts after", archive),
+            ("Idle reminders", Shown::switch(self.idle_enabled)),
+            ("Remind after", Shown::seconds(self.idle_after_secs)),
+            ("Auto-close abandoned posts", Shown::switch(self.idle_close_enabled)),
+            ("Close after", Shown::seconds(self.idle_close_after_secs)),
+            ("Mark quiet posts stale", Shown::switch(self.stale_enabled)),
+            ("Stale tag", Shown::hidden(self.stale_tag_id)),
+            ("Mark stale after", Shown::seconds(self.stale_after_secs)),
+        ]
+    }
+
     async fn select(
-        pool: &PgPool,
+        conn: &mut PgConnection,
         guild_id: i64,
     ) -> Result<Option<Self>, sqlx::Error> {
         sqlx::query_as!(
@@ -56,11 +78,11 @@ impl SettingsRow for SupportSettingsRow {
             "#,
             guild_id
         )
-        .fetch_optional(pool)
+        .fetch_optional(conn)
         .await
     }
 
-    async fn upsert(&self, pool: &PgPool) -> Result<Self, sqlx::Error> {
+    async fn upsert(&self, conn: &mut PgConnection) -> Result<Self, sqlx::Error> {
         sqlx::query_as!(
             Self,
             r#"
@@ -103,7 +125,7 @@ impl SettingsRow for SupportSettingsRow {
             self.stale_tag_id,
             self.stale_after_secs
         )
-        .fetch_one(pool)
+        .fetch_one(conn)
         .await
     }
 }

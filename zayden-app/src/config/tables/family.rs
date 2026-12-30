@@ -1,6 +1,7 @@
-use sqlx::PgPool;
+use sqlx::PgConnection;
 
 use crate::config::SettingsRow;
+use crate::config::shown::{Field, Shown};
 
 #[derive(Debug, Clone, sqlx::FromRow)]
 pub struct FamilySettingsRow {
@@ -9,14 +10,19 @@ pub struct FamilySettingsRow {
 }
 
 impl SettingsRow for FamilySettingsRow {
+    const LABEL: &'static str = "Family";
     const TABLE: &'static str = "family_settings";
 
     fn empty(guild_id: i64) -> Self {
         Self { guild_id, max_partners: 1 }
     }
 
+    fn shown(&self) -> Vec<Field> {
+        vec![("Max partners", Shown::plain(self.max_partners))]
+    }
+
     async fn select(
-        pool: &PgPool,
+        conn: &mut PgConnection,
         guild_id: i64,
     ) -> Result<Option<Self>, sqlx::Error> {
         sqlx::query_as!(
@@ -28,11 +34,11 @@ impl SettingsRow for FamilySettingsRow {
             "#,
             guild_id
         )
-        .fetch_optional(pool)
+        .fetch_optional(conn)
         .await
     }
 
-    async fn upsert(&self, pool: &PgPool) -> Result<Self, sqlx::Error> {
+    async fn upsert(&self, conn: &mut PgConnection) -> Result<Self, sqlx::Error> {
         sqlx::query_as!(
             Self,
             r#"
@@ -46,7 +52,7 @@ impl SettingsRow for FamilySettingsRow {
             self.guild_id,
             self.max_partners
         )
-        .fetch_one(pool)
+        .fetch_one(conn)
         .await
     }
 }

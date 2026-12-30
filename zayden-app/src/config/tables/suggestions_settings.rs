@@ -1,6 +1,7 @@
-use sqlx::PgPool;
+use sqlx::PgConnection;
 
 use crate::config::SettingsRow;
+use crate::config::shown::{Field, Shown};
 
 #[derive(Debug, Clone, sqlx::FromRow)]
 pub struct SuggestionsSettingsRow {
@@ -12,6 +13,7 @@ pub struct SuggestionsSettingsRow {
 }
 
 impl SettingsRow for SuggestionsSettingsRow {
+    const LABEL: &'static str = "Suggestions";
     const TABLE: &'static str = "suggestions_settings";
 
     fn empty(guild_id: i64) -> Self {
@@ -24,8 +26,17 @@ impl SettingsRow for SuggestionsSettingsRow {
         }
     }
 
+    fn shown(&self) -> Vec<Field> {
+        vec![
+            ("Suggestions channel", Shown::channel(self.suggestions_channel_id)),
+            ("Review channel", Shown::channel(self.review_channel_id)),
+            ("Promote at net upvotes", Shown::plain(self.promote_threshold)),
+            ("Demote at or below", Shown::plain(self.demote_threshold)),
+        ]
+    }
+
     async fn select(
-        pool: &PgPool,
+        conn: &mut PgConnection,
         guild_id: i64,
     ) -> Result<Option<Self>, sqlx::Error> {
         sqlx::query_as!(
@@ -42,11 +53,11 @@ impl SettingsRow for SuggestionsSettingsRow {
             "#,
             guild_id
         )
-        .fetch_optional(pool)
+        .fetch_optional(conn)
         .await
     }
 
-    async fn upsert(&self, pool: &PgPool) -> Result<Self, sqlx::Error> {
+    async fn upsert(&self, conn: &mut PgConnection) -> Result<Self, sqlx::Error> {
         sqlx::query_as!(
             Self,
             r#"
@@ -74,7 +85,7 @@ impl SettingsRow for SuggestionsSettingsRow {
             self.promote_threshold,
             self.demote_threshold
         )
-        .fetch_one(pool)
+        .fetch_one(conn)
         .await
     }
 }

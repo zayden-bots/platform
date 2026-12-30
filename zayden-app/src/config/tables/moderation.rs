@@ -1,6 +1,7 @@
-use sqlx::PgPool;
+use sqlx::PgConnection;
 
 use crate::config::SettingsRow;
+use crate::config::shown::{Field, Shown};
 
 #[derive(Debug, Clone, sqlx::FromRow)]
 pub struct ModerationSettingsRow {
@@ -10,14 +11,24 @@ pub struct ModerationSettingsRow {
 }
 
 impl SettingsRow for ModerationSettingsRow {
+    const LABEL: &'static str = "Moderation";
     const TABLE: &'static str = "moderation_settings";
 
     fn empty(guild_id: i64) -> Self {
         Self { guild_id, reset_lifted_bans: false }
     }
 
+    fn shown(&self) -> Vec<Field> {
+        let points = if self.reset_lifted_bans {
+            "go to 0 at once"
+        } else {
+            "drop by 1 a day"
+        };
+        vec![("Points after a lifted ban", Shown::plain(points))]
+    }
+
     async fn select(
-        pool: &PgPool,
+        conn: &mut PgConnection,
         guild_id: i64,
     ) -> Result<Option<Self>, sqlx::Error> {
         sqlx::query_as!(
@@ -29,11 +40,11 @@ impl SettingsRow for ModerationSettingsRow {
             "#,
             guild_id
         )
-        .fetch_optional(pool)
+        .fetch_optional(conn)
         .await
     }
 
-    async fn upsert(&self, pool: &PgPool) -> Result<Self, sqlx::Error> {
+    async fn upsert(&self, conn: &mut PgConnection) -> Result<Self, sqlx::Error> {
         sqlx::query_as!(
             Self,
             r#"
@@ -47,7 +58,7 @@ impl SettingsRow for ModerationSettingsRow {
             self.guild_id,
             self.reset_lifted_bans
         )
-        .fetch_one(pool)
+        .fetch_one(conn)
         .await
     }
 }

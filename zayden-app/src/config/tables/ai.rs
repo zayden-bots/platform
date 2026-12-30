@@ -1,6 +1,7 @@
-use sqlx::PgPool;
+use sqlx::PgConnection;
 
 use crate::config::SettingsRow;
+use crate::config::shown::{Field, Shown};
 
 #[derive(Debug, Clone, sqlx::FromRow)]
 pub struct AiSettingsRow {
@@ -17,14 +18,22 @@ impl AiSettingsRow {
 }
 
 impl SettingsRow for AiSettingsRow {
+    const LABEL: &'static str = "AI chat";
     const TABLE: &'static str = "ai_settings";
 
     fn empty(guild_id: i64) -> Self {
         Self { guild_id, enabled: false, channel_id: None }
     }
 
+    fn shown(&self) -> Vec<Field> {
+        vec![
+            ("AI responses", Shown::switch(self.enabled)),
+            ("Reply only in", Shown::channel(self.channel_id)),
+        ]
+    }
+
     async fn select(
-        pool: &PgPool,
+        conn: &mut PgConnection,
         guild_id: i64,
     ) -> Result<Option<Self>, sqlx::Error> {
         sqlx::query_as!(
@@ -36,11 +45,11 @@ impl SettingsRow for AiSettingsRow {
             "#,
             guild_id
         )
-        .fetch_optional(pool)
+        .fetch_optional(conn)
         .await
     }
 
-    async fn upsert(&self, pool: &PgPool) -> Result<Self, sqlx::Error> {
+    async fn upsert(&self, conn: &mut PgConnection) -> Result<Self, sqlx::Error> {
         sqlx::query_as!(
             Self,
             r#"
@@ -56,7 +65,7 @@ impl SettingsRow for AiSettingsRow {
             self.enabled,
             self.channel_id
         )
-        .fetch_one(pool)
+        .fetch_one(conn)
         .await
     }
 }

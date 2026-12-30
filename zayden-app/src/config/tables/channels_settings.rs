@@ -1,6 +1,7 @@
-use sqlx::PgPool;
+use sqlx::PgConnection;
 
 use crate::config::SettingsRow;
+use crate::config::shown::{Field, Shown};
 
 #[derive(Debug, Clone, sqlx::FromRow)]
 pub struct ChannelsSettingsRow {
@@ -11,6 +12,7 @@ pub struct ChannelsSettingsRow {
 }
 
 impl SettingsRow for ChannelsSettingsRow {
+    const LABEL: &'static str = "Server channels";
     const TABLE: &'static str = "channels_settings";
 
     fn empty(guild_id: i64) -> Self {
@@ -22,8 +24,16 @@ impl SettingsRow for ChannelsSettingsRow {
         }
     }
 
+    fn shown(&self) -> Vec<Field> {
+        vec![
+            ("Rules channel", Shown::channel(self.rules_channel_id)),
+            ("General channel", Shown::channel(self.general_channel_id)),
+            ("Spoiler channel", Shown::channel(self.spoiler_channel_id)),
+        ]
+    }
+
     async fn select(
-        pool: &PgPool,
+        conn: &mut PgConnection,
         guild_id: i64,
     ) -> Result<Option<Self>, sqlx::Error> {
         sqlx::query_as!(
@@ -35,11 +45,11 @@ impl SettingsRow for ChannelsSettingsRow {
             "#,
             guild_id
         )
-        .fetch_optional(pool)
+        .fetch_optional(conn)
         .await
     }
 
-    async fn upsert(&self, pool: &PgPool) -> Result<Self, sqlx::Error> {
+    async fn upsert(&self, conn: &mut PgConnection) -> Result<Self, sqlx::Error> {
         sqlx::query_as!(
             Self,
             r#"
@@ -57,7 +67,7 @@ impl SettingsRow for ChannelsSettingsRow {
             self.general_channel_id,
             self.spoiler_channel_id
         )
-        .fetch_one(pool)
+        .fetch_one(conn)
         .await
     }
 }

@@ -1,6 +1,7 @@
-use sqlx::PgPool;
+use sqlx::PgConnection;
 
 use crate::config::SettingsRow;
+use crate::config::shown::{Field, Shown};
 
 #[derive(Debug, Clone, sqlx::FromRow)]
 pub struct MusicSettingsRow {
@@ -29,6 +30,7 @@ impl MusicSettingsRow {
 }
 
 impl SettingsRow for MusicSettingsRow {
+    const LABEL: &'static str = "Music";
     const TABLE: &'static str = "music_settings";
 
     fn empty(guild_id: i64) -> Self {
@@ -44,8 +46,23 @@ impl SettingsRow for MusicSettingsRow {
         }
     }
 
+    fn shown(&self) -> Vec<Field> {
+        vec![
+            ("DJ role", Shown::role(self.dj_role_id)),
+            (
+                "Default volume",
+                Shown::plain(format_args!("{}%", self.default_volume)),
+            ),
+            ("Auto-disconnect", Shown::seconds(self.auto_disconnect_secs)),
+            ("24/7", Shown::switch(self.stay_connected)),
+            ("Autoplay", Shown::switch(self.autoplay)),
+            ("Announce now playing", Shown::switch(self.announce_now_playing)),
+            ("Announce channel", Shown::channel(self.announce_channel_id)),
+        ]
+    }
+
     async fn select(
-        pool: &PgPool,
+        conn: &mut PgConnection,
         guild_id: i64,
     ) -> Result<Option<Self>, sqlx::Error> {
         sqlx::query_as!(
@@ -65,11 +82,11 @@ impl SettingsRow for MusicSettingsRow {
             "#,
             guild_id
         )
-        .fetch_optional(pool)
+        .fetch_optional(conn)
         .await
     }
 
-    async fn upsert(&self, pool: &PgPool) -> Result<Self, sqlx::Error> {
+    async fn upsert(&self, conn: &mut PgConnection) -> Result<Self, sqlx::Error> {
         sqlx::query_as!(
             Self,
             r#"
@@ -106,7 +123,7 @@ impl SettingsRow for MusicSettingsRow {
             self.announce_now_playing,
             self.announce_channel_id
         )
-        .fetch_one(pool)
+        .fetch_one(conn)
         .await
     }
 }

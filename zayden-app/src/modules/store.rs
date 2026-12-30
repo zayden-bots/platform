@@ -7,10 +7,11 @@ use jiff_sqlx::ToSqlx;
 use moka::future::Cache;
 use sqlx::{PgConnection, PgPool};
 
-use super::command_modules;
+use super::{ModuleDef, command_modules};
 use crate::applications::Slot;
 use crate::events::Channel;
 use crate::guilds::JoinKind;
+use crate::mod_log::{Editor, write_change};
 use crate::parents::ensure_guild;
 
 pub type ModuleStates = HashMap<String, bool>;
@@ -98,14 +99,7 @@ impl ModuleStore {
         imported_disabled: &HashSet<&str>,
     ) -> Result<Arc<ModuleStates>, sqlx::Error> {
         let mut tx = self.db.begin().await?;
-
-        sqlx::query!(
-            "SELECT pg_advisory_xact_lock(hashtextextended('modules:' || $1::bigint::text || ':' || $2::text, 0))",
-            guild_id,
-            slot.as_str()
-        )
-        .execute(&mut *tx)
-        .await?;
+        lock(&mut tx, guild_id, slot).await?;
 
         ensure_guild(&mut *tx, guild_id).await?;
 
@@ -192,31 +186,92 @@ impl ModuleStore {
         enabled: bool,
     ) -> Result<(), sqlx::Error> {
         let mut tx = self.db.begin().await?;
-
-        ensure_guild(&mut *tx, guild_id).await?;
-
-        sqlx::query!(
-            "INSERT INTO guild_slot_modules (guild_id, slot, module, enabled)
-             VALUES ($1, $2, $3, $4)
-             ON CONFLICT (guild_id, slot, module)
-             DO UPDATE SET enabled = EXCLUDED.enabled",
-            guild_id,
-            slot.as_str(),
-            module,
-            enabled,
-        )
-        .execute(&mut *tx)
-        .await?;
-
-        Channel::ModulesChanged
-            .notify(&mut *tx, &format!("{guild_id}:{}", slot.as_str()))
-            .await?;
-
+        put(&mut tx, guild_id, slot, module, enabled).await?;
         tx.commit().await?;
 
         self.cache.invalidate(&(guild_id, slot)).await;
         Ok(())
     }
+
+    pub async fn switch(
+        &self,
+        guild_id: i64,
+        slot: Slot,
+        module: &ModuleDef,
+        enabled: bool,
+        by: Editor,
+    ) -> Result<(), sqlx::Error> {
+        let mut tx = self.db.begin().await?;
+        lock(&mut tx, guild_id, slot).await?;
+        let was_on = sqlx::query_scalar!(
+            "SELECT enabled FROM guild_slot_modules
+             WHERE guild_id = $1 AND slot = $2 AND module = $3",
+            guild_id,
+            slot.as_str(),
+            module.id
+        )
+        .fetch_optional(&mut *tx)
+        .await?
+        .unwrap_or(true);
+
+        put(&mut tx, guild_id, slot, module.id, enabled).await?;
+        if was_on != enabled {
+            let title =
+                if enabled { "Module switched on" } else { "Module switched off" };
+            let mut head = vec![("Module", module.label)];
+            if slot != by.slot {
+                head.push(("Bot", slot.name()));
+            }
+            let key = format!("module:{}:{}", slot.as_str(), module.id);
+            write_change(&mut tx, guild_id, by, &key, title, &head, &[]).await?;
+        }
+        tx.commit().await?;
+
+        self.cache.invalidate(&(guild_id, slot)).await;
+        Ok(())
+    }
+}
+
+async fn lock(
+    conn: &mut PgConnection,
+    guild_id: i64,
+    slot: Slot,
+) -> sqlx::Result<()> {
+    sqlx::query!(
+        "SELECT pg_advisory_xact_lock(hashtextextended('modules:' || $1::bigint::text || ':' || $2::text, 0))",
+        guild_id,
+        slot.as_str()
+    )
+    .execute(conn)
+    .await?;
+    Ok(())
+}
+
+async fn put(
+    conn: &mut PgConnection,
+    guild_id: i64,
+    slot: Slot,
+    module: &str,
+    enabled: bool,
+) -> sqlx::Result<()> {
+    ensure_guild(&mut *conn, guild_id).await?;
+
+    sqlx::query!(
+        "INSERT INTO guild_slot_modules (guild_id, slot, module, enabled)
+             VALUES ($1, $2, $3, $4)
+             ON CONFLICT (guild_id, slot, module)
+             DO UPDATE SET enabled = EXCLUDED.enabled",
+        guild_id,
+        slot.as_str(),
+        module,
+        enabled,
+    )
+    .execute(&mut *conn)
+    .await?;
+
+    Channel::ModulesChanged
+        .notify(conn, &format!("{guild_id}:{}", slot.as_str()))
+        .await
 }
 
 async fn insert_defaults(

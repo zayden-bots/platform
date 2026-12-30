@@ -1,12 +1,11 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use jiff::Timestamp;
-use serenity::all::CreateAllowedMentions;
 use sqlx::PgConnection;
 use zayden_app::applications::Slot;
 use zayden_app::mod_log::{Channels, Choice, Source, choose, lock, send};
 
-use super::{Entry, encode};
+use super::{Entry, quiet};
 use crate::snowflake::as_u64;
 
 fn describe(source: Source, choice: Choice) -> String {
@@ -27,8 +26,7 @@ async fn post(
     key: &str,
     entry: &Entry,
 ) -> sqlx::Result<bool> {
-    let post = entry.post().allowed_mentions(CreateAllowedMentions::new());
-    send(conn, guild, slot, channel, key, encode(&post)?).await
+    send(conn, guild, slot, channel, key, quiet(entry)?).await
 }
 
 pub async fn set_channels(

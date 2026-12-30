@@ -1,5 +1,6 @@
 use jiff::{SignedDuration, Timestamp};
 use jiff_sqlx::ToSqlx;
+use serde_json::Value;
 use sqlx::{PgConnection, PgPool};
 
 use super::rules::insert_grants;
@@ -17,8 +18,8 @@ use super::{
     reason,
 };
 use crate::applications::Slot;
+use crate::mod_log::{self, Source};
 
-/// Drops rows that no longer describe anything; run before `pending`.
 pub async fn tidy(pool: &PgPool, guild: i64, slot: Slot) -> sqlx::Result<()> {
     sqlx::query!(
         "DELETE FROM role_placements p
@@ -47,7 +48,6 @@ pub async fn tidy(pool: &PgPool, guild: i64, slot: Slot) -> sqlx::Result<()> {
     Ok(())
 }
 
-/// What still differs between the grants and Discord; removals come first.
 pub async fn pending(
     pool: &PgPool,
     guild: i64,
@@ -137,7 +137,6 @@ pub async fn backlog(
     .await
 }
 
-/// Records why a granted role needed no change on Discord.
 pub async fn note(
     pool: &PgPool,
     guild: i64,
@@ -164,7 +163,6 @@ pub async fn note(
     Ok(())
 }
 
-/// The caller has checked that the member does not have the role.
 pub async fn claim_add(
     pool: &PgPool,
     guild: i64,
@@ -215,7 +213,6 @@ pub async fn claim_remove(
     Ok(stamp.map(|stamp| Claim { guild, slot, user, role, stamp: stamp.to_jiff() }))
 }
 
-/// Takes over a change that was cut off; the flag is whether the role is wanted.
 pub async fn claim_resume(
     pool: &PgPool,
     guild: i64,
@@ -249,7 +246,6 @@ pub async fn claim_resume(
     }))
 }
 
-/// Records what Discord answered. Queues a run when the grants changed meanwhile.
 #[expect(
     trivial_casts,
     reason = "not a cast: `as T` is sqlx's bind-param type-override syntax, required because TIMESTAMPTZ has no built-in jiff mapping"
@@ -258,6 +254,7 @@ pub async fn settle(
     pool: &PgPool,
     claim: &Claim,
     outcome: Outcome,
+    entry: Option<Value>,
 ) -> sqlx::Result<()> {
     let mut tx = pool.begin().await?;
 
@@ -295,6 +292,13 @@ pub async fn settle(
     };
 
     if settled.rows_affected() > 0 {
+        if let Some(entry) = entry {
+            let stamp = claim.stamp.as_microsecond();
+            let key = format!("{}:{}:{stamp}", claim.user, claim.role);
+            let source = Source::RoleGrants;
+            mod_log::write(&mut tx, claim.guild, claim.slot, source, &key, entry)
+                .await?;
+        }
         let wanted_by = sqlx::query_scalar!(
             "SELECT DISTINCT slot FROM role_grants
              WHERE guild_id = $1 AND user_id = $2 AND role_id = $3",
@@ -323,10 +327,6 @@ fn after_cut_off() -> Timestamp {
         .unwrap_or(Timestamp::MAX)
 }
 
-/// Records the grant and claims the role for a caller that changes Discord itself
-/// and has checked that the member does not have it.
-///
-/// `None` when another change is under way; a queued run finishes the job.
 pub async fn begin_add(
     pool: &PgPool,
     rule: RuleRef<'_>,
@@ -366,7 +366,6 @@ pub async fn begin_add(
     }))
 }
 
-/// Records a grant for a member who has the role already.
 pub async fn record_held(
     pool: &PgPool,
     rule: RuleRef<'_>,
@@ -392,7 +391,6 @@ pub async fn record_held(
     tx.commit().await
 }
 
-/// Takes back a grant whose role could not be given.
 pub async fn withdraw(
     pool: &PgPool,
     rule: RuleRef<'_>,
@@ -415,11 +413,6 @@ pub async fn withdraw(
     Ok(())
 }
 
-/// Ends one grant and claims the role's removal for a caller that changes Discord
-/// itself.
-///
-/// `None` when there is nothing to remove: another rule wants the role, the member
-/// had it before Zayden did, or a queued run will do it.
 pub async fn begin_strip(
     pool: &PgPool,
     rule: RuleRef<'_>,
