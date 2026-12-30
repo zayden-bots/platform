@@ -1,11 +1,11 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT count(*) AS \"count!\" FROM mod_log_channels",
+  "query": "SELECT count(*) AS \"waiting!\" FROM pg_stat_activity\n           WHERE datname = current_database() AND wait_event_type = 'Lock'",
   "describe": {
     "columns": [
       {
         "ordinal": 0,
-        "name": "count!",
+        "name": "waiting!",
         "type_info": "Int8",
         "origin": "Expression"
       }
@@ -17,5 +17,5 @@
       null
     ]
   },
-  "hash": "2e01f17660c55df652edf3d9e66701a6233cb61ceb90bc734533202a61600283"
+  "hash": "e2d75626839d2bd9554de6f99f5a6a7c17a8da76b71ca33693c5ef2e1a9eb944"
 }

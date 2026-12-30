@@ -3,15 +3,15 @@ use serde_json::json;
 use sqlx::PgPool;
 use zayden_app::applications::{ApplicationStore, NewApplication, Slot};
 use zayden_app::mod_log::{
+    Channels,
+    Choice,
     KEEP_TRYING,
     LOG_TASK,
     LogPayload,
     Source,
     channel,
-    own_channel,
+    choose,
     retry,
-    set_channel,
-    set_own_channel,
     write,
 };
 use zayden_app::parents::ensure_guild;
@@ -185,22 +185,19 @@ async fn an_entry_is_given_up_after_a_day(pool: PgPool) -> sqlx::Result<()> {
 async fn a_source_follows_all_until_it_gets_its_own_choice(pool: PgPool) {
     setup(&pool, &[("all", Some(70))]).await;
     let mut conn = pool.acquire().await.unwrap();
-    let source = Source::Marketplace;
-    let rows = async || {
-        sqlx::query_scalar!(r#"SELECT count(*) AS "count!" FROM mod_log_channels"#)
-            .fetch_one(&pool)
-            .await
-            .unwrap()
-    };
 
-    set_channel(&mut conn, GUILD, source, Some(70)).await.unwrap();
-    assert_eq!(rows().await, 1);
-
-    for to in [Some(71), None, Some(72)] {
-        set_channel(&mut conn, GUILD, source, to).await.unwrap();
-        assert_eq!(channel(&pool, GUILD, source).await.unwrap(), to);
+    for source in [Source::Infractions, Source::Honeypot, Source::Marketplace] {
+        for (choice, to) in [
+            (Choice::Channel(71), Some(71)),
+            (Choice::Off, None),
+            (Choice::Follow, Some(70)),
+        ] {
+            choose(&mut conn, GUILD, source, choice).await.unwrap();
+            let channels = Channels::load(&pool, GUILD).await.unwrap();
+            assert_eq!(channels.choice(source), choice);
+            assert_eq!(channel(&pool, GUILD, source).await.unwrap(), to);
+        }
     }
-    assert_eq!(rows().await, 2);
 }
 
 #[sqlx::test(migrator = "schema::MIGRATOR")]
@@ -210,27 +207,22 @@ async fn reports_follow_the_marketplace_and_then_all(pool: PgPool) {
     let reports = Source::MarketplaceReports;
     assert_eq!(channel(&pool, GUILD, reports).await.unwrap(), Some(70));
 
-    for to in [Some(71), None] {
-        set_channel(&mut conn, GUILD, Source::Marketplace, to).await.unwrap();
+    for (choice, to) in [(Choice::Channel(71), Some(71)), (Choice::Off, None)] {
+        choose(&mut conn, GUILD, Source::Marketplace, choice).await.unwrap();
         assert_eq!(channel(&pool, GUILD, reports).await.unwrap(), to);
     }
-    assert_eq!(own_channel(&pool, GUILD, reports).await.unwrap(), None);
+
+    choose(&mut conn, GUILD, reports, Choice::Channel(72)).await.unwrap();
+    assert_eq!(channel(&pool, GUILD, reports).await.unwrap(), Some(72));
 }
 
-#[sqlx::test(migrator = "schema::MIGRATOR")]
-async fn reports_can_have_their_own_channel(pool: PgPool) {
-    setup(&pool, &[("all", Some(70)), ("marketplace", Some(71))]).await;
-    let mut conn = pool.acquire().await.unwrap();
-    let reports = Source::MarketplaceReports;
+#[test]
+fn no_log_goes_anywhere_until_a_channel_is_picked() {
+    let channels = Channels::default();
 
-    // The same one as now is still a choice, which stays when the other changes.
-    set_own_channel(&mut conn, GUILD, reports, Some(71)).await.unwrap();
-    set_channel(&mut conn, GUILD, Source::Marketplace, Some(72)).await.unwrap();
-    assert_eq!(channel(&pool, GUILD, reports).await.unwrap(), Some(71));
-    assert_eq!(own_channel(&pool, GUILD, reports).await.unwrap(), Some(71));
-    let market = channel(&pool, GUILD, Source::Marketplace).await.unwrap();
-    assert_eq!(market, Some(72));
-
-    set_own_channel(&mut conn, GUILD, reports, None).await.unwrap();
-    assert_eq!(channel(&pool, GUILD, reports).await.unwrap(), Some(72));
+    for source in Source::EACH {
+        assert_eq!(channels.choice(source), Choice::Follow);
+        assert_eq!(channels.channel(source), None);
+    }
+    assert_eq!(channels.channel(Source::All), None);
 }

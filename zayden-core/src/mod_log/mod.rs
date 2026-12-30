@@ -1,5 +1,11 @@
+mod channels;
+mod entry;
+
 use std::time::Duration;
 
+pub use channels::{set_channels, test};
+pub use entry::{Entry, mention};
+use serde_json::Value;
 use serenity::all::{ChannelId, CreateAllowedMentions, Http, HttpError, RoleId};
 use sqlx::{PgConnection, PgPool};
 use tokio::time::timeout;
@@ -50,9 +56,12 @@ async fn queue(
     key: &str,
     post: &Post<'_>,
 ) -> sqlx::Result<bool> {
-    let message = serde_json::to_value(post.to_message())
-        .map_err(|e| sqlx::Error::Encode(Box::new(e)))?;
-    mod_log::write(conn, guild, slot, source, key, message).await
+    mod_log::write(conn, guild, slot, source, key, encode(post)?).await
+}
+
+fn encode(post: &Post<'_>) -> sqlx::Result<Value> {
+    serde_json::to_value(post.to_message())
+        .map_err(|e| sqlx::Error::Encode(Box::new(e)))
 }
 
 fn arrived(error: &serenity::Error) -> bool {

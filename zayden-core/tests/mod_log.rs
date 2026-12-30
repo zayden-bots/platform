@@ -8,9 +8,10 @@ use sqlx::PgPool;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use zayden_app::applications::{ApplicationStore, NewApplication, Slot};
-use zayden_app::mod_log::{LOG_TASK, LogPayload, Source};
+use zayden_app::mod_log::{Channels, Choice, LOG_TASK, LogPayload, Source};
 use zayden_app::parents::ensure_guild;
 use zayden_app::tasks::{ScheduledTasks, Task};
+use zayden_core::mod_log::{Entry, set_channels, test};
 use zayden_core::{HandlerError, Post, mod_log};
 
 const APP: i64 = 1001;
@@ -91,7 +92,7 @@ async fn discord() -> Discord {
     clippy::expect_used,
     reason = "a free helper sits outside the #[test] items clippy.toml exempts"
 )]
-async fn queued_entry(pool: &PgPool) -> Task {
+async fn register(pool: &PgPool) {
     ensure_guild(pool, GUILD).await.expect("the guild is stored");
     let app = NewApplication {
         application_id: APP,
@@ -103,6 +104,14 @@ async fn queued_entry(pool: &PgPool) -> Task {
     ApplicationStore::register_default(pool, &app)
         .await
         .expect("the application registers");
+}
+
+#[expect(
+    clippy::expect_used,
+    reason = "a free helper sits outside the #[test] items clippy.toml exempts"
+)]
+async fn queued_entry(pool: &PgPool) -> Task {
+    register(pool).await;
     sqlx::query!(
         "INSERT INTO mod_log_channels (guild_id, source, channel_id)
          VALUES ($1, 'all', 70)",
@@ -231,4 +240,181 @@ async fn an_entry_without_an_answer_is_tried_again(pool: PgPool) {
     sending.await.unwrap().unwrap();
     ScheduledTasks::complete(&pool, &task).await.unwrap();
     assert_eq!(waiting(&pool).await.unwrap(), 1);
+}
+
+/// The channel and the text of every entry that waits, by channel.
+async fn entries(pool: &PgPool) -> Vec<(i64, String)> {
+    let mut entries: Vec<_> = ScheduledTasks::claim_due(pool, APP, &[LOG_TASK], 10)
+        .await
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|task| task.payload::<LogPayload>().ok())
+        .filter_map(|entry| {
+            let text = entry.message.pointer("/embeds/0/description")?;
+            Some((entry.channel, text.as_str()?.to_owned()))
+        })
+        .collect();
+    entries.sort_unstable();
+    entries
+}
+
+async fn pick(pool: &PgPool, picks: &[(Source, Choice)]) -> sqlx::Result<()> {
+    let mut tx = pool.begin().await?;
+    set_channels(&mut tx, GUILD, Slot::Zayden, 5, picks).await?;
+    tx.commit().await
+}
+
+#[sqlx::test(migrator = "schema::MIGRATOR")]
+async fn moving_a_log_is_logged_in_both_channels(pool: PgPool) {
+    register(&pool).await;
+
+    pick(&pool, &[(Source::All, Choice::Channel(70))]).await.unwrap();
+    let first = entries(&pool).await;
+    assert_eq!(first.len(), 1);
+    assert_eq!(first[0].0, 70);
+    assert!(first[0].1.contains("**By:** <@5>"), "{}", first[0].1);
+    assert!(first[0].1.contains("**Main log:** off → <#70>"), "{}", first[0].1);
+
+    pick(&pool, &[
+        (Source::All, Choice::Channel(70)),
+        (Source::Infractions, Choice::Channel(71)),
+    ])
+    .await
+    .unwrap();
+    let moved = entries(&pool).await;
+    let channels: Vec<_> = moved.iter().map(|(channel, _)| *channel).collect();
+    assert_eq!(channels, [70, 71]);
+    for (_, text) in moved {
+        assert!(
+            text.contains("**Infractions:** same as main log → <#71>"),
+            "{text}"
+        );
+        assert!(!text.contains("**Main log:**"), "{text}");
+    }
+}
+
+#[sqlx::test(migrator = "schema::MIGRATOR")]
+async fn a_log_cannot_be_switched_off_unseen(pool: PgPool) {
+    register(&pool).await;
+    pick(&pool, &[(Source::All, Choice::Channel(70))]).await.unwrap();
+    entries(&pool).await;
+
+    pick(&pool, &[(Source::Infractions, Choice::Off)]).await.unwrap();
+    let off = entries(&pool).await;
+    assert_eq!(off.len(), 1);
+    assert_eq!(off[0].0, 70);
+    assert!(off[0].1.contains("same as main log → off"), "{}", off[0].1);
+
+    pick(&pool, &[(Source::All, Choice::Follow)]).await.unwrap();
+    let off = entries(&pool).await;
+    assert_eq!(off.len(), 1);
+    assert!(off[0].1.contains("**Main log:** <#70> → off"), "{}", off[0].1);
+}
+
+#[sqlx::test(migrator = "schema::MIGRATOR")]
+async fn a_save_during_another_one_tells_the_channel_it_replaces(pool: PgPool) {
+    register(&pool).await;
+    pick(&pool, &[(Source::All, Choice::Channel(70))]).await.unwrap();
+    entries(&pool).await;
+
+    let mut first = pool.begin().await.unwrap();
+    let moved = [(Source::Infractions, Choice::Channel(71))];
+    set_channels(&mut first, GUILD, Slot::Zayden, 5, &moved).await.unwrap();
+    let second = tokio::spawn({
+        let pool = pool.clone();
+        async move { pick(&pool, &[(Source::Infractions, Choice::Off)]).await }
+    });
+    while sqlx::query_scalar!(
+        r#"SELECT count(*) AS "waiting!" FROM pg_stat_activity
+           WHERE datname = current_database() AND wait_event_type = 'Lock'"#
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap()
+        == 0
+    {
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    first.commit().await.unwrap();
+    second.await.unwrap().unwrap();
+
+    let texts = entries(&pool).await;
+    assert!(
+        texts.iter().any(|(channel, text)| {
+            *channel == 71 && text.contains("**Infractions:** <#71> → off")
+        }),
+        "{texts:?}"
+    );
+}
+
+#[sqlx::test(migrator = "schema::MIGRATOR")]
+async fn saving_the_same_channels_logs_nothing(pool: PgPool) {
+    register(&pool).await;
+    let picks = [
+        (Source::All, Choice::Channel(70)),
+        (Source::Honeypot, Choice::Off),
+        (Source::Marketplace, Choice::Follow),
+    ];
+    pick(&pool, &picks).await.unwrap();
+    entries(&pool).await;
+
+    pick(&pool, &picks).await.unwrap();
+
+    assert_eq!(entries(&pool).await, []);
+    let channels = Channels::load(&pool, GUILD).await.unwrap();
+    for (source, choice) in picks {
+        assert_eq!(channels.choice(source), choice);
+    }
+}
+
+#[sqlx::test(migrator = "schema::MIGRATOR")]
+async fn a_test_goes_once_to_every_channel_in_use(pool: PgPool) {
+    register(&pool).await;
+    let mut conn = pool.acquire().await.unwrap();
+    assert_eq!(test(&mut conn, GUILD, Slot::Zayden, 5).await.unwrap(), 0);
+
+    pick(&pool, &[
+        (Source::All, Choice::Channel(70)),
+        (Source::Infractions, Choice::Channel(71)),
+        (Source::Honeypot, Choice::Off),
+    ])
+    .await
+    .unwrap();
+    entries(&pool).await;
+
+    for _ in 0..2 {
+        assert_eq!(test(&mut conn, GUILD, Slot::Zayden, 5).await.unwrap(), 2);
+    }
+
+    let tests = entries(&pool).await;
+    assert_eq!(tests.len(), 2, "{tests:?}");
+    assert!(tests[0].1.contains("Marketplace, Marketplace reports"));
+    assert!(!tests[0].1.contains("Honeypot"), "{}", tests[0].1);
+    assert!(tests[1].1.contains("Infractions"), "{}", tests[1].1);
+}
+
+#[test]
+fn an_entry_carries_its_time_and_escapes_what_members_wrote() {
+    let entry = Entry::new("Member warned")
+        .named("Member", 7, "some_name_")
+        .quote("*stop* [here](https://example.com)");
+
+    let post = serde_json::to_value(entry.post().to_message()).unwrap();
+    let embed = &post["embeds"][0];
+    let text = embed["description"].as_str().unwrap();
+
+    assert!(embed["timestamp"].is_string(), "{embed}");
+    assert!(text.contains("some\\_name\\_ <@7> (`7`)"), "{text}");
+    assert!(text.contains("\\*stop\\* \\[here\\]"), "{text}");
+}
+
+#[test]
+fn a_long_entry_fits_in_an_embed() {
+    let entry = Entry::new("Report").member("From", 8).quote(&"*".repeat(5000));
+
+    let post = serde_json::to_value(entry.post().to_message()).unwrap();
+    let text = post["embeds"][0]["description"].as_str().unwrap();
+
+    assert!(text.chars().count() <= 4096);
+    assert!(text.contains("<@8>"));
 }
