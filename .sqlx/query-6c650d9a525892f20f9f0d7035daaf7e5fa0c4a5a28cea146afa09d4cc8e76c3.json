@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM logged_messages WHERE message_id = ANY($1)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8Array"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "6c650d9a525892f20f9f0d7035daaf7e5fa0c4a5a28cea146afa09d4cc8e76c3"
+}

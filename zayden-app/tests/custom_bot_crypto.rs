@@ -1,5 +1,5 @@
 use secrecy::{ExposeSecret, SecretString};
-use zayden_app::applications::{ApplicationError, Keyring};
+use zayden_app::applications::{ApplicationError, Keyring, SealedMessage};
 
 const KEY_1: &str = "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=";
 const KEY_2: &str = "AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI=";
@@ -44,6 +44,25 @@ fn a_webhook_seal_does_not_open_as_an_application_token() {
         .seal_webhook(APPLICATION, &SecretString::from(TOKEN.to_owned()))
         .unwrap();
 
+    assert!(keys.open(APPLICATION, &sealed).is_err());
+}
+
+#[test]
+fn a_message_only_opens_as_itself() {
+    let keys = keyring("1");
+    let of = SealedMessage { message: APPLICATION, guild: 1, author: 50 };
+    let sealed =
+        keys.seal_message(of, &SecretString::from("hello".to_owned())).unwrap();
+
+    assert_eq!(keys.open_message(of, &sealed).unwrap().expose_secret(), "hello");
+    for other in [
+        SealedMessage { message: APPLICATION + 1, ..of },
+        SealedMessage { guild: 2, ..of },
+        SealedMessage { author: 51, ..of },
+    ] {
+        assert!(keys.open_message(other, &sealed).is_err(), "{other:?}");
+    }
+    assert!(keys.open_webhook(APPLICATION, &sealed).is_err());
     assert!(keys.open(APPLICATION, &sealed).is_err());
 }
 

@@ -7,6 +7,7 @@ use tokio::sync::broadcast;
 use tokio::sync::broadcast::Sender;
 
 use crate::applications::{Keyring, Slot};
+use crate::categories::Categories;
 use crate::config::{BotConfig, RadioStation, SettingsRegistry};
 use crate::entitlement::{EntitlementService, Tier};
 use crate::events::AppEvent;
@@ -32,6 +33,7 @@ pub struct AppState {
     pub entitlements: Arc<EntitlementService>,
     pub modules: Arc<ModuleStore>,
     pub presence: Arc<Presence>,
+    pub categories: Arc<Categories>,
     pub serving: Arc<ServingResolver>,
     pub events: Sender<AppEvent>,
     pub http: reqwest::Client,
@@ -83,7 +85,7 @@ impl AppState {
         let keyring = match Keyring::from_env() {
             Ok(keyring) => Some(Arc::new(keyring)),
             Err(e) => {
-                tracing::warn!(error = %e, "no keyring: delivery webhooks are disabled");
+                tracing::warn!(error = %e, "no keyring: delivery webhooks are disabled and the messages log keeps no text");
                 None
             },
         };
@@ -94,6 +96,7 @@ impl AppState {
             entitlements,
             modules,
             presence: Arc::new(Presence::new()),
+            categories: Arc::new(Categories::new()),
             serving,
             events,
             http: http_client(),

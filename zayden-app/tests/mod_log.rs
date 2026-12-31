@@ -87,6 +87,18 @@ async fn a_source_without_a_channel_uses_the_one_for_all(
 }
 
 #[sqlx::test(migrator = "schema::MIGRATOR")]
+async fn the_channel_for_all_never_starts_joins_and_voice(
+    pool: PgPool,
+) -> sqlx::Result<()> {
+    setup(&pool, &[("all", Some(70)), ("voice", Some(72))]).await;
+
+    assert_eq!(channel(&pool, GUILD, Source::Joins).await?, None);
+    assert_eq!(channel(&pool, GUILD, Source::Voice).await?, Some(72));
+    assert_eq!(channel(&pool, GUILD, Source::Members).await?, Some(70));
+    Ok(())
+}
+
+#[sqlx::test(migrator = "schema::MIGRATOR")]
 async fn a_source_that_is_off_logs_nothing(pool: PgPool) -> sqlx::Result<()> {
     setup(&pool, &[("all", Some(70)), ("marketplace", None)]).await;
 

@@ -118,6 +118,42 @@ async fn leaving_bots_out_is_told_in_the_logs_that_it_changes(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "schema::MIGRATOR")]
+async fn what_the_voice_log_leaves_out_is_told_in_the_voice_log(pool: PgPool) {
+    setup(&pool).await;
+    let mut conn = pool.acquire().await.unwrap();
+    choose(&mut conn, GUILD, Source::Settings, Choice::Off).await.unwrap();
+    choose(&mut conn, GUILD, Source::Voice, Choice::Channel(73)).await.unwrap();
+    let logging = store::<LoggingSettingsRow>(&pool);
+    let days = LoggingSettingsRow::DEFAULT_YOUNG_ACCOUNT_DAYS;
+    assert_eq!(logging.get(GUILD).await.unwrap().young_account_days, days);
+
+    logging
+        .update(GUILD, BY, |row| {
+            row.young_account_days = 0;
+            row.ignored_channel_ids = vec![80, 81];
+            row.ignored_role_ids = vec![90];
+            row.ignored_user_ids = vec![6];
+        })
+        .await
+        .unwrap();
+
+    let expected = "**By:** <@5> (`5`)\n**Settings:** Logs\n\n\
+                    **Accounts marked as new:** under 7 days old → never\n\
+                    **Channels left out of the voice and messages logs:** none → <#80>, <#81>\n\
+                    **Roles left out of the voice and messages logs:** none → <@&90>\n\
+                    **Members left out of the voice and messages logs:** none → <@6>";
+    let told = ("Settings changed".to_owned(), expected.to_owned());
+    assert_eq!(queued(&pool).await.unwrap(), [told]);
+
+    let fresh = store::<LoggingSettingsRow>(&pool);
+    let stored = fresh.get(GUILD).await.unwrap();
+    assert_eq!(stored.young_account_days, 0);
+    assert_eq!(stored.ignored_channel_ids, [80, 81]);
+    assert_eq!(stored.ignored_role_ids, [90]);
+    assert_eq!(stored.ignored_user_ids, [6]);
+}
+
+#[sqlx::test(migrator = "schema::MIGRATOR")]
 async fn a_secret_never_reaches_the_log(pool: PgPool) {
     setup(&pool).await;
     let faq = store::<FaqSettingsRow>(&pool);

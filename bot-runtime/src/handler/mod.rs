@@ -19,6 +19,7 @@ use zayden_core::fragment::command_path;
 use zayden_core::module::Screen;
 use zayden_core::{Capabilities, Identity, RuntimeState};
 
+mod categories;
 mod entitlement;
 mod guild_create;
 mod guild_delete;
@@ -56,6 +57,8 @@ impl EventHandler for Handler {
             return None;
         }
         self.sync_voice(&event);
+        self.sync_categories(&event);
+        self.modules.observe(&self.event_ctx(context), &event);
 
         match &*event {
             Event::GuildCreate(_)
@@ -154,12 +157,7 @@ impl EventHandler for Handler {
 
         let pool = self.app.db.clone();
 
-        let cx = EventCtx {
-            ctx,
-            app: Arc::clone(&self.app),
-            caps: Arc::clone(&self.caps),
-            me: self.me,
-        };
+        let cx = self.event_ctx(ctx);
 
         if let FullEvent::Message { new_message, .. } = ev
             && !new_message.author.bot()
@@ -268,6 +266,15 @@ impl EventHandler for Handler {
 }
 
 impl Handler {
+    fn event_ctx<'a>(&self, ctx: &'a Context) -> EventCtx<'a> {
+        EventCtx {
+            ctx,
+            app: Arc::clone(&self.app),
+            caps: Arc::clone(&self.caps),
+            me: self.me,
+        }
+    }
+
     fn log_ratelimit(
         data: &RatelimitInfo,
         error_webhook: &str,

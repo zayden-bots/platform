@@ -18,6 +18,7 @@ pub struct VoiceMove {
     pub user: i64,
     pub from: Option<i64>,
     pub to: Option<i64>,
+    pub at: Timestamp,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -133,6 +134,7 @@ impl Presence {
             user,
             from: before.map(|seat| seat.channel),
             to: seat.map(|seat| seat.channel),
+            at: now,
         }
     }
 

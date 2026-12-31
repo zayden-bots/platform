@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM logged_messages WHERE message_id IN (\n                 SELECT message_id FROM logged_messages\n                 WHERE expires_at <= now() LIMIT $1\n             )",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "fda25b8f1ddb94022b5f5705ed310059cd13b7c84f282b01510022280d514449"
+}

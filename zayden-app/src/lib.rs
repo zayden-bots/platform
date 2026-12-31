@@ -1,4 +1,5 @@
 pub mod applications;
+pub mod categories;
 pub mod claim;
 pub mod config;
 pub mod delivery;
@@ -8,6 +9,7 @@ pub mod error;
 pub mod events;
 pub mod guilds;
 pub mod ledger;
+pub mod logged_messages;
 pub mod mod_log;
 pub mod modules;
 pub mod parents;

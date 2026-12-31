@@ -4,6 +4,7 @@ use async_trait::async_trait;
 use serenity::all::{
     CommandInteraction,
     CreateCommand,
+    Event,
     FullEvent,
     Message,
     VoiceState,
@@ -92,7 +93,6 @@ pub trait Module: Send + Sync + 'static {
 
     fn register(&self, b: &mut RegistryBuilder) -> Result<(), OverlapError>;
 
-    /// Runs after every module's `register`, with every offered capability.
     fn register_shared(
         &self,
         _b: &mut RegistryBuilder,
@@ -107,8 +107,6 @@ pub trait Module: Send + Sync + 'static {
 
     fn provide(&self, _caps: &mut CapabilityBuilder) {}
 
-    /// Runs before every other message handler, for non-bot authors only.
-    /// Returning `Consumed` stops all further handling of the message.
     async fn screen_message(
         &self,
         _cx: &EventCtx<'_>,
@@ -116,6 +114,8 @@ pub trait Module: Send + Sync + 'static {
     ) -> Result<Screen, HandlerError> {
         Ok(Screen::Pass)
     }
+
+    fn observe(&self, _cx: &EventCtx<'_>, _ev: &Event) {}
 
     async fn on_event(
         &self,
@@ -125,9 +125,6 @@ pub trait Module: Send + Sync + 'static {
         Ok(())
     }
 
-    /// Runs for every voice change, even while the module is off, so it can clean
-    /// up. Calls for the same member can overlap or finish out of order;
-    /// `app.presence` is current.
     async fn on_voice(
         &self,
         _cx: &EventCtx<'_>,
@@ -137,18 +134,14 @@ pub trait Module: Send + Sync + 'static {
         Ok(())
     }
 
-    /// Runs in every bot process.
     fn entity_jobs(&self, _me: Identity) -> Vec<CronResult> {
         Vec::new()
     }
 
-    /// Kinds this module runs from `scheduled_tasks`; unique across a bot's modules.
     fn task_kinds(&self) -> &'static [&'static str] {
         &[]
     }
 
-    /// Kinds from `task_kinds` that run again, up to `MAX_ATTEMPTS` times in all,
-    /// when they fail, panic or time out. They have to be safe to repeat.
     fn retried_kinds(&self) -> &'static [&'static str] {
         &[]
     }
@@ -161,7 +154,6 @@ pub trait Module: Send + Sync + 'static {
         Ok(())
     }
 
-    /// Runs once per process, on the first `Ready`.
     fn on_start(&self, _cx: &StartCtx<'_>) {}
 }
 

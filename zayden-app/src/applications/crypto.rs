@@ -19,6 +19,20 @@ pub struct SealedToken {
     pub ciphertext: Vec<u8>,
 }
 
+/// What a message is sealed to, so it can't be read as someone else's or elsewhere.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SealedMessage {
+    pub message: i64,
+    pub guild: i64,
+    pub author: i64,
+}
+
+impl SealedMessage {
+    fn aad(self) -> Vec<u8> {
+        aad(b"message:", &[self.message, self.guild, self.author])
+    }
+}
+
 pub struct Keyring {
     active: i16,
     keys: HashMap<i16, RandomizedNonceKey>,
@@ -97,7 +111,7 @@ impl Keyring {
         webhook_id: i64,
         token: &SecretString,
     ) -> Result<SealedToken, ApplicationError> {
-        self.seal_with(&webhook_aad(webhook_id), token)
+        self.seal_with(&aad(b"webhook:", &[webhook_id]), token)
     }
 
     pub fn open_webhook(
@@ -105,7 +119,23 @@ impl Keyring {
         webhook_id: i64,
         sealed: &SealedToken,
     ) -> Result<SecretString, ApplicationError> {
-        self.open_with(&webhook_aad(webhook_id), sealed)
+        self.open_with(&aad(b"webhook:", &[webhook_id]), sealed)
+    }
+
+    pub fn seal_message(
+        &self,
+        of: SealedMessage,
+        said: &SecretString,
+    ) -> Result<SealedToken, ApplicationError> {
+        self.seal_with(&of.aad(), said)
+    }
+
+    pub fn open_message(
+        &self,
+        of: SealedMessage,
+        sealed: &SealedToken,
+    ) -> Result<SecretString, ApplicationError> {
+        self.open_with(&of.aad(), sealed)
     }
 
     fn seal_with(
@@ -149,11 +179,9 @@ impl Keyring {
     }
 }
 
-fn webhook_aad(webhook_id: i64) -> [u8; 16] {
-    let mut aad = [0; 16];
-    aad[..8].copy_from_slice(b"webhook:");
-    aad[8..].copy_from_slice(&webhook_id.to_be_bytes());
-    aad
+fn aad(what: &[u8], ids: &[i64]) -> Vec<u8> {
+    let ids = ids.iter().flat_map(|id| id.to_be_bytes());
+    what.iter().copied().chain(ids).collect()
 }
 
 fn parse_key_id(id: &str) -> Result<i16, ApplicationError> {

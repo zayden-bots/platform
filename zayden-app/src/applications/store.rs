@@ -325,6 +325,13 @@ impl ApplicationStore {
         .transpose()
     }
 
+    pub async fn bot_users(pool: &PgPool) -> sqlx::Result<HashSet<i64>> {
+        let users = sqlx::query_scalar!("SELECT bot_user_id FROM applications")
+            .fetch_all(pool)
+            .await?;
+        Ok(users.into_iter().collect())
+    }
+
     pub async fn present_in_guild(
         pool: &PgPool,
         guild_id: i64,

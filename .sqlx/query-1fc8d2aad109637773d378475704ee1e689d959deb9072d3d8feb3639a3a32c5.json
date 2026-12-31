@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM logged_messages WHERE message_id IN (\n                 SELECT message_id FROM logged_messages\n                 WHERE guild_id = ANY($1) LIMIT $2\n             )",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8Array",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "1fc8d2aad109637773d378475704ee1e689d959deb9072d3d8feb3639a3a32c5"
+}

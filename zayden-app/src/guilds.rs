@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use jiff::Timestamp;
 use jiff_sqlx::ToSqlx;
 use sqlx::PgPool;
@@ -226,6 +228,20 @@ impl GuildPresence {
 pub struct GuildOwner;
 
 impl GuildOwner {
+    pub async fn of(
+        pool: &PgPool,
+        guilds: &[i64],
+    ) -> sqlx::Result<HashMap<i64, i64>> {
+        let owners = sqlx::query!(
+            r#"SELECT id, owner_id AS "owner!" FROM guilds
+               WHERE id = ANY($1) AND owner_id IS NOT NULL"#,
+            guilds
+        )
+        .fetch_all(pool)
+        .await?;
+        Ok(owners.into_iter().map(|row| (row.id, row.owner)).collect())
+    }
+
     pub async fn record(
         pool: &PgPool,
         guild_id: i64,

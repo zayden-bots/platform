@@ -1,4 +1,4 @@
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
@@ -6,6 +6,7 @@ use serde_json::{Value, json};
 use sqlx::{PgConnection, PgExecutor};
 
 use crate::applications::Slot;
+use crate::logged_messages::forget_server;
 use crate::parents::ensure_guild;
 use crate::tasks::{NewTask, ScheduledTasks};
 
@@ -29,10 +30,13 @@ pub enum Source {
     MarketplaceReports,
     Server,
     Members,
+    Joins,
+    Voice,
+    Messages,
 }
 
 impl Source {
-    pub const EACH: [Self; 9] = [
+    pub const EACH: [Self; 12] = [
         Self::Infractions,
         Self::Honeypot,
         Self::RoleGrants,
@@ -42,6 +46,9 @@ impl Source {
         Self::MarketplaceReports,
         Self::Server,
         Self::Members,
+        Self::Joins,
+        Self::Voice,
+        Self::Messages,
     ];
 
     #[must_use]
@@ -57,6 +64,9 @@ impl Source {
             Self::MarketplaceReports => "marketplace.reports",
             Self::Server => "server",
             Self::Members => "members",
+            Self::Joins => "joins",
+            Self::Voice => "voice",
+            Self::Messages => "messages",
         }
     }
 
@@ -73,13 +83,16 @@ impl Source {
             Self::MarketplaceReports => "Marketplace reports",
             Self::Server => "Server",
             Self::Members => "Members",
+            Self::Joins => "Joins",
+            Self::Voice => "Voice",
+            Self::Messages => "Messages",
         }
     }
 
     #[must_use]
     pub const fn follows(self) -> Option<Self> {
         match self {
-            Self::All => None,
+            Self::All | Self::Joins | Self::Voice | Self::Messages => None,
             Self::Infractions
             | Self::Honeypot
             | Self::RoleGrants
@@ -162,6 +175,22 @@ pub async fn channel(
     Ok(Channels::load(executor, guild).await?.channel(source))
 }
 
+pub async fn with_channel(
+    executor: impl PgExecutor<'_>,
+    source: Source,
+    guilds: &[i64],
+) -> sqlx::Result<HashSet<i64>> {
+    let found = sqlx::query_scalar!(
+        "SELECT guild_id FROM mod_log_channels
+         WHERE source = $1 AND channel_id IS NOT NULL AND guild_id = ANY($2)",
+        source.as_str(),
+        guilds
+    )
+    .fetch_all(executor)
+    .await?;
+    Ok(found.into_iter().collect())
+}
+
 pub async fn lock(conn: &mut PgConnection, guild: i64) -> sqlx::Result<()> {
     sqlx::query!(
         "SELECT pg_advisory_xact_lock(hashtextextended('mod_log:' || $1::bigint::text, 0))",
@@ -178,6 +207,9 @@ pub async fn choose(
     source: Source,
     choice: Choice,
 ) -> sqlx::Result<()> {
+    if source == Source::Messages && !matches!(choice, Choice::Channel(_)) {
+        forget_server(&mut *conn, guild).await?;
+    }
     let channel = match choice {
         Choice::Follow => {
             sqlx::query!(

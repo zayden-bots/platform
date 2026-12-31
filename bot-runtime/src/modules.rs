@@ -2,7 +2,14 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use futures::future::join_all;
-use serenity::all::{FullEvent, GatewayIntents, GuildId, Message, VoiceState};
+use serenity::all::{
+    Event,
+    FullEvent,
+    GatewayIntents,
+    GuildId,
+    Message,
+    VoiceState,
+};
 use tracing::error;
 use zayden_app::presence::VoiceMove;
 use zayden_app::state::AppState;
@@ -238,6 +245,12 @@ impl ModuleSet {
             }
         }
         Screen::Pass
+    }
+
+    pub fn observe(&self, cx: &EventCtx<'_>, ev: &Event) {
+        for module in &self.modules {
+            module.observe(cx, ev);
+        }
     }
 
     pub async fn dispatch(&self, cx: &EventCtx<'_>, ev: &FullEvent) {

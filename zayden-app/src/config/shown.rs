@@ -19,6 +19,14 @@ fn optional(prefix: &str, id: Option<i64>) -> Shown {
     Shown::Plain(id.map_or_else(|| "none".to_owned(), |id| mention(prefix, id)))
 }
 
+fn list(prefix: &str, ids: &[i64]) -> Shown {
+    if ids.is_empty() {
+        return optional(prefix, None);
+    }
+    let ids: Vec<_> = ids.iter().map(|id| mention(prefix, *id)).collect();
+    Shown::Plain(ids.join(", "))
+}
+
 fn code_span(text: &str) -> String {
     let text: String = text
         .chars()
@@ -40,12 +48,18 @@ impl Shown {
     }
 
     #[must_use]
+    pub fn channels(ids: &[i64]) -> Self {
+        list("#", ids)
+    }
+
+    #[must_use]
     pub fn roles(ids: &[i64]) -> Self {
-        if ids.is_empty() {
-            return optional("@&", None);
-        }
-        let roles: Vec<_> = ids.iter().map(|id| mention("@&", *id)).collect();
-        Self::Plain(roles.join(", "))
+        list("@&", ids)
+    }
+
+    #[must_use]
+    pub fn members(ids: &[i64]) -> Self {
+        list("@", ids)
     }
 
     #[must_use]

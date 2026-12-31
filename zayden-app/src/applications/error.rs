@@ -43,16 +43,16 @@ pub enum ApplicationError {
     #[error("no custom bot key with id {0} is loaded")]
     UnknownKey(i16),
 
-    #[error("failed to encrypt the bot token")]
+    #[error("failed to encrypt")]
     Encrypt(#[source] Unspecified),
 
-    #[error("the bot token failed to decrypt")]
+    #[error("failed to decrypt")]
     Decrypt(#[source] Unspecified),
 
     #[error("the stored nonce has the wrong length")]
     MalformedNonce(#[source] Unspecified),
 
-    #[error("the decrypted bot token is not UTF-8")]
+    #[error("what was decrypted is not UTF-8")]
     NotUtf8(#[from] FromUtf8Error),
 
     #[error("no custom bot keyring is loaded")]

@@ -1,0 +1,88 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            SELECT guild_id, skip_bots, young_account_days, ignored_channel_ids, ignored_role_ids, ignored_user_ids\n            FROM logging_settings\n            WHERE guild_id = $1\n            ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "guild_id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "logging_settings",
+            "name": "guild_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "skip_bots",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "logging_settings",
+            "name": "skip_bots"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "young_account_days",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "logging_settings",
+            "name": "young_account_days"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "ignored_channel_ids",
+        "type_info": "Int8Array",
+        "origin": {
+          "Table": {
+            "table": "logging_settings",
+            "name": "ignored_channel_ids"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "ignored_role_ids",
+        "type_info": "Int8Array",
+        "origin": {
+          "Table": {
+            "table": "logging_settings",
+            "name": "ignored_role_ids"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "ignored_user_ids",
+        "type_info": "Int8Array",
+        "origin": {
+          "Table": {
+            "table": "logging_settings",
+            "name": "ignored_user_ids"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "0f441867105d926216cf6ce17104a86d5e6e04b3f0ea995091a3e8e74bf17ec7"
+}

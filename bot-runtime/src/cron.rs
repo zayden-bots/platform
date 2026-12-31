@@ -11,7 +11,7 @@ use tracing::{Instrument, debug, error, info, info_span};
 use zayden_app::entitlement::EntitlementService;
 use zayden_app::mod_log::LOG_TASK;
 use zayden_app::tasks::{PLATFORM_STALE_AFTER, ScheduledTasks};
-use zayden_app::{drafts, ledger, mod_log, receipts, restrictions};
+use zayden_app::{drafts, ledger, logged_messages, mod_log, receipts, restrictions};
 use zayden_core::{
     CronJob,
     CronResult,
@@ -80,6 +80,7 @@ impl PlatformTaskGc {
                         ledger::purge(&db, ledger::KEEP).await,
                     );
                     log_purge("ended restriction", restrictions::purge(&db).await);
+                    log_purge("logged message", logged_messages::purge(&db).await);
                 }
             })
         })

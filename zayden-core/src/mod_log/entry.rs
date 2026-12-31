@@ -45,6 +45,11 @@ impl Entry {
     }
 
     #[must_use]
+    pub const fn happened(&self) -> Option<Timestamp> {
+        self.at
+    }
+
+    #[must_use]
     pub fn line(mut self, label: &str, value: impl AsRef<str>) -> Self {
         self.lines.push(format!("**{label}:** {}", value.as_ref()));
         self

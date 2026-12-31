@@ -76,8 +76,7 @@ fn arrived(error: &serenity::Error) -> bool {
     )
 }
 
-enum Sent {
-    Done,
+pub enum Unsent {
     Refused(HandlerError),
     Failed(HandlerError),
 }
@@ -89,19 +88,45 @@ fn number(message: &mut Value, nonce: String) {
     }
 }
 
-async fn attempt(http: &Http, channel: i64, key: &str, message: &Value) -> Sent {
+async fn attempt(
+    http: &Http,
+    channel: i64,
+    key: &str,
+    message: &Value,
+) -> Result<(), Unsent> {
     let to = ChannelId::new(as_u64(channel)).widen();
     let send = http.send_message(to, Vec::new(), message);
     match timeout(SEND_WITHIN, send).await {
-        Ok(Ok(_)) => Sent::Done,
+        Ok(Ok(_)) => Ok(()),
         Ok(Err(error)) if arrived(&error) => {
             warn!(?error, key, "answer to a log entry not read");
-            Sent::Done
+            Ok(())
         },
-        Ok(Err(error)) if !is_transient(&error) => Sent::Refused(error.into()),
-        Ok(Err(error)) => Sent::Failed(error.into()),
-        Err(elapsed) => Sent::Failed(HandlerError::new(elapsed)),
+        Ok(Err(error)) if !is_transient(&error) => {
+            Err(Unsent::Refused(error.into()))
+        },
+        Ok(Err(error)) => Err(Unsent::Failed(error.into())),
+        Err(elapsed) => Err(Unsent::Failed(HandlerError::new(elapsed))),
     }
+}
+
+fn numbered(channel: i64, post: Post<'_>) -> sqlx::Result<(String, Value)> {
+    let mut message = encode(&post.allowed_mentions(CreateAllowedMentions::new()))?;
+    let at = Timestamp::now().as_microsecond();
+    // 16 digits and 6 more, of the 25 characters that Discord takes.
+    let key = format!("{at}{:06}", as_u64(channel) % 1_000_000);
+    number(&mut message, key.clone());
+    Ok((key, message))
+}
+
+pub async fn post_once(
+    http: &Http,
+    channel: i64,
+    post: Post<'_>,
+) -> Result<(), Unsent> {
+    let (key, message) =
+        numbered(channel, post).map_err(|error| Unsent::Refused(error.into()))?;
+    attempt(http, channel, &key, &message).await
 }
 
 pub async fn post_now(
@@ -112,17 +137,11 @@ pub async fn post_now(
     channel: i64,
     post: Post<'_>,
 ) -> Result<(), HandlerError> {
-    let quiet = post.allowed_mentions(CreateAllowedMentions::new());
-    let mut message = encode(&quiet)?;
-    let at = Timestamp::now().as_microsecond();
-    // 16 digits and 6 more, of the 25 characters that Discord takes.
-    let key = format!("{at}{:06}", as_u64(channel) % 1_000_000);
-    number(&mut message, key.clone());
-
+    let (key, message) = numbered(channel, post)?;
     let error = match attempt(http, channel, &key, &message).await {
-        Sent::Done => return Ok(()),
-        Sent::Refused(error) => return Err(error),
-        Sent::Failed(error) => error,
+        Ok(()) => return Ok(()),
+        Err(Unsent::Refused(error)) => return Err(error),
+        Err(Unsent::Failed(error)) => error,
     };
     warn!(?error, guild, channel, "log entries failed, trying again later");
     let mut conn = pool.acquire().await?;
@@ -141,9 +160,9 @@ pub async fn deliver(
     number(&mut message, task.id.to_string());
 
     let error = match attempt(http, entry.channel, &task.key, &message).await {
-        Sent::Done => return Ok(()),
-        Sent::Refused(error) => return Err(error),
-        Sent::Failed(error) => error,
+        Ok(()) => return Ok(()),
+        Err(Unsent::Refused(error)) => return Err(error),
+        Err(Unsent::Failed(error)) => error,
     };
 
     let mut conn = pool.acquire().await?;

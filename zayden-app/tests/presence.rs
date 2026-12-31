@@ -132,23 +132,26 @@ fn the_afk_setting_outlives_an_empty_guild() {
 #[test]
 fn update_returns_the_channels_before_and_after() {
     let presence = Presence::new();
-    let moved = |from, to| VoiceMove { guild: GUILD, user: ALICE, from, to };
+    let moved = |from, to, at| VoiceMove { guild: GUILD, user: ALICE, from, to, at };
 
     assert_eq!(
         presence.update(GUILD, ALICE, Some(seat(LOUNGE)), at(0)),
-        moved(None, Some(LOUNGE))
+        moved(None, Some(LOUNGE), at(0))
     );
     assert_eq!(
         presence.update(GUILD, ALICE, Some(deafened(LOUNGE)), at(1)),
-        moved(Some(LOUNGE), Some(LOUNGE))
+        moved(Some(LOUNGE), Some(LOUNGE), at(1))
     );
     assert_eq!(
         presence.update(GUILD, ALICE, Some(seat(STUDY)), at(2)),
-        moved(Some(LOUNGE), Some(STUDY))
+        moved(Some(LOUNGE), Some(STUDY), at(2))
     );
     assert_eq!(presence.channel_of(GUILD, ALICE), Some(STUDY));
-    assert_eq!(presence.update(GUILD, ALICE, None, at(3)), moved(Some(STUDY), None));
-    assert_eq!(presence.update(GUILD, ALICE, None, at(4)), moved(None, None));
+    assert_eq!(
+        presence.update(GUILD, ALICE, None, at(3)),
+        moved(Some(STUDY), None, at(3))
+    );
+    assert_eq!(presence.update(GUILD, ALICE, None, at(4)), moved(None, None, at(4)));
     assert_eq!(presence.channel_of(GUILD, ALICE), None);
 }
 

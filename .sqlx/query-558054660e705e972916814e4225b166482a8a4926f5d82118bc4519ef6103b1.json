@@ -1,0 +1,12 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE logged_messages SET author_id = 51",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": []
+  },
+  "hash": "558054660e705e972916814e4225b166482a8a4926f5d82118bc4519ef6103b1"
+}
