@@ -119,7 +119,14 @@ pub enum Outcome {
     RemoveRefused,
 }
 
-/// A result that needed no change on Discord.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Resumed {
+    Add,
+    Remove,
+    /// Discord may have taken the role the first time.
+    RemoveAgain,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Note {
     /// The member already had the role, so it is never taken away.

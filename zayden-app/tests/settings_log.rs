@@ -128,6 +128,22 @@ async fn typed_text_stays_inside_its_code_span(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "schema::MIGRATOR")]
+async fn a_change_the_log_cannot_show_is_still_logged(pool: PgPool) {
+    setup(&pool).await;
+    let faq = store::<FaqSettingsRow>(&pool);
+
+    faq.update(GUILD, BY, |row| "en`".clone_into(&mut row.wiki_locale))
+        .await
+        .unwrap();
+
+    let entries = queued(&pool).await.unwrap();
+    let [(_, text)] = entries.as_slice() else {
+        panic!("{entries:?}");
+    };
+    assert!(text.ends_with("**Locale:** changed"), "{text}");
+}
+
+#[sqlx::test(migrator = "schema::MIGRATOR")]
 async fn lists_and_special_values_are_readable(pool: PgPool) {
     setup(&pool).await;
 

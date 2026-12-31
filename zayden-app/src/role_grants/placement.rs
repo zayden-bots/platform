@@ -12,6 +12,7 @@ use super::{
     Claim,
     Note,
     Outcome,
+    Resumed,
     RuleRef,
     queue_at,
     queue_slots,
@@ -219,19 +220,25 @@ pub async fn claim_resume(
     slot: Slot,
     user: i64,
     role: i64,
-) -> sqlx::Result<Option<(Claim, bool)>> {
+) -> sqlx::Result<Option<(Claim, Resumed)>> {
     let row = sqlx::query!(
-        r#"UPDATE role_placements
+        r#"WITH cut_off AS (
+               SELECT state FROM role_placements
+               WHERE guild_id = $1 AND user_id = $2 AND role_id = $3 AND slot = $4
+                 AND state IN ('adding', 'removing')
+                 AND changed_at < now() - make_interval(secs => $5)
+               FOR UPDATE)
+           UPDATE role_placements p
            SET changed_at = now(),
                state = CASE WHEN EXISTS (
                    SELECT 1 FROM role_grants
                    WHERE guild_id = $1 AND user_id = $2 AND role_id = $3)
                    THEN 'adding' ELSE 'removing' END
-           WHERE guild_id = $1 AND user_id = $2 AND role_id = $3 AND slot = $4
-             AND state IN ('adding', 'removing')
-             AND changed_at < now() - make_interval(secs => $5)
-           RETURNING changed_at AS "changed_at: jiff_sqlx::Timestamp",
-                     state = 'adding' AS "wanted!""#,
+           FROM cut_off
+           WHERE p.guild_id = $1 AND p.user_id = $2 AND p.role_id = $3
+           RETURNING p.changed_at AS "changed_at: jiff_sqlx::Timestamp",
+                     p.state = 'adding' AS "wanted!",
+                     cut_off.state = 'removing' AS "again!""#,
         guild,
         user,
         role,
@@ -242,7 +249,12 @@ pub async fn claim_resume(
     .await?;
     Ok(row.map(|row| {
         let stamp = row.changed_at.to_jiff();
-        (Claim { guild, slot, user, role, stamp }, row.wanted)
+        let resumed = match (row.wanted, row.again) {
+            (true, _) => Resumed::Add,
+            (false, false) => Resumed::Remove,
+            (false, true) => Resumed::RemoveAgain,
+        };
+        (Claim { guild, slot, user, role, stamp }, resumed)
     }))
 }
 

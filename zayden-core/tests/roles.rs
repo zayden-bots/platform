@@ -960,3 +960,54 @@ async fn only_a_lasting_refusal_from_discord_is_logged(pool: PgPool) {
     let taken = told("Role taken away", 1, LOW, "Verified user");
     assert_eq!(logged(&pool).await, [taken]);
 }
+
+#[sqlx::test(migrator = "schema::MIGRATOR")]
+async fn a_role_the_member_did_not_have_is_not_logged_as_taken(pool: PgPool) {
+    let discord = setup(&pool, 124).await;
+    log_roles(&pool, &discord, Choice::Channel(70)).await;
+    let rule = discord.rule(Source::Reaction, "1");
+    let (user, role) = (UserId::new(1), RoleId::new(LOW));
+
+    discord.member(1, &[MID]);
+    assert!(strip_now(&discord.http, &pool, rule, user, role).await.unwrap());
+    assert_eq!(discord.changes(), [Call::Remove(1, LOW)]);
+    assert_eq!(state(&pool, 1, LOW).await, None);
+
+    let ended = discord.rule(Source::Podium, "1");
+    placed(&discord, &pool, ended, LOW, 2).await;
+    discord.member(2, &[]);
+    release(&pool, ended).await;
+    discord.calls();
+    discord.run(&pool).await;
+    assert_eq!(discord.changes(), [Call::Remove(2, LOW)]);
+    assert_eq!(state(&pool, 2, LOW).await, None);
+
+    assert_eq!(logged(&pool).await, []);
+}
+
+#[sqlx::test(migrator = "schema::MIGRATOR")]
+async fn a_removal_that_was_cut_off_is_logged_when_it_resumes(pool: PgPool) {
+    let discord = setup(&pool, 125).await;
+    log_roles(&pool, &discord, Choice::Channel(70)).await;
+    let ended = discord.rule(Source::Podium, "1");
+    placed(&discord, &pool, ended, LOW, 1).await;
+    release(&pool, ended).await;
+    let _cut_off =
+        role_grants::claim_remove(&pool, ended.guild, ended.slot, 1, as_i64(LOW))
+            .await
+            .unwrap();
+    // Discord took the role, but the bot stopped before it could write that down.
+    discord.member(1, &[]);
+    sqlx::query!(
+        "UPDATE role_placements SET changed_at = changed_at - interval '10 minutes'"
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    discord.run(&pool).await;
+
+    assert_eq!(state(&pool, 1, LOW).await, None);
+    let taken = told("Role taken away", 1, LOW, "Role rule no longer applies");
+    assert_eq!(logged(&pool).await, [taken]);
+}

@@ -1,0 +1,46 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH cut_off AS (\n               SELECT state FROM role_placements\n               WHERE guild_id = $1 AND user_id = $2 AND role_id = $3 AND slot = $4\n                 AND state IN ('adding', 'removing')\n                 AND changed_at < now() - make_interval(secs => $5)\n               FOR UPDATE)\n           UPDATE role_placements p\n           SET changed_at = now(),\n               state = CASE WHEN EXISTS (\n                   SELECT 1 FROM role_grants\n                   WHERE guild_id = $1 AND user_id = $2 AND role_id = $3)\n                   THEN 'adding' ELSE 'removing' END\n           FROM cut_off\n           WHERE p.guild_id = $1 AND p.user_id = $2 AND p.role_id = $3\n           RETURNING p.changed_at AS \"changed_at: jiff_sqlx::Timestamp\",\n                     p.state = 'adding' AS \"wanted!\",\n                     cut_off.state = 'removing' AS \"again!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "changed_at: jiff_sqlx::Timestamp",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "role_placements",
+            "name": "changed_at"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "wanted!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 2,
+        "name": "again!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int8",
+        "Int8",
+        "Text",
+        "Float8"
+      ]
+    },
+    "nullable": [
+      false,
+      null,
+      null
+    ]
+  },
+  "hash": "7134f7ec789f3eb4613023353fe060a1d4198b01942ea6742a2f8b549c4f3a4c"
+}

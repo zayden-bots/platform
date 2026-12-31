@@ -7,6 +7,7 @@ pub type Field = (&'static str, Shown);
 #[derive(Clone, PartialEq, Eq)]
 pub enum Shown {
     Plain(String),
+    Code(String),
     Hidden(Option<String>),
 }
 
@@ -16,6 +17,15 @@ fn mention(prefix: &str, id: i64) -> String {
 
 fn optional(prefix: &str, id: Option<i64>) -> Shown {
     Shown::Plain(id.map_or_else(|| "none".to_owned(), |id| mention(prefix, id)))
+}
+
+fn code_span(text: &str) -> String {
+    let text: String = text
+        .chars()
+        .filter(|c| *c != '`' && !c.is_control())
+        .take(MAX_CODE)
+        .collect();
+    format!("`{text}`")
 }
 
 impl Shown {
@@ -56,12 +66,7 @@ impl Shown {
 
     #[must_use]
     pub fn code(text: &str) -> Self {
-        let text: String = text
-            .chars()
-            .filter(|c| *c != '`' && !c.is_control())
-            .take(MAX_CODE)
-            .collect();
-        Self::Plain(format!("`{text}`"))
+        Self::Code(text.to_owned())
     }
 
     #[must_use]
@@ -69,12 +74,22 @@ impl Shown {
         Self::Hidden(value.map(|value| value.to_string()))
     }
 
+    fn printed(&self) -> Option<String> {
+        match self {
+            Self::Plain(text) => Some(text.clone()),
+            Self::Code(text) => Some(code_span(text)),
+            Self::Hidden(_) => None,
+        }
+    }
+
     fn change(&self, new: &Self) -> String {
         match (self, new) {
-            (Self::Plain(old), Self::Plain(new)) => format!("{old} → {new}"),
             (Self::Hidden(None), Self::Hidden(Some(_))) => "set".to_owned(),
             (Self::Hidden(Some(_)), Self::Hidden(None)) => "removed".to_owned(),
-            (Self::Hidden(_), _) | (_, Self::Hidden(_)) => "changed".to_owned(),
+            _ => match (self.printed(), new.printed()) {
+                (Some(old), Some(new)) if old != new => format!("{old} → {new}"),
+                _ => "changed".to_owned(),
+            },
         }
     }
 }

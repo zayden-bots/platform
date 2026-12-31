@@ -25,6 +25,7 @@ use zayden_app::role_grants::{
     Claim,
     Note,
     Outcome,
+    Resumed,
     RuleRef,
 };
 
@@ -379,6 +380,12 @@ pub async fn grant_now(
     }
 }
 
+async fn may_have(http: &Http, guild: GuildId, user: UserId, role: RoleId) -> bool {
+    http.get_member(guild, user)
+        .await
+        .map_or(true, |member| member.roles.contains(&role))
+}
+
 pub async fn strip_now(
     http: &Http,
     pool: &PgPool,
@@ -402,9 +409,10 @@ pub async fn strip_now(
         step: Step::Take,
         reason,
     };
+    let had_role = may_have(http, guild, user, role).await;
     let removed = http.remove_member_role(guild, user, role, Some(reason)).await;
     let Err(error) = removed else {
-        let entry = Some(logged.done()?);
+        let entry = had_role.then(|| logged.done()).transpose()?;
         role_grants::settle(pool, &claim, Outcome::Removed, entry).await?;
         return Ok(true);
     };
@@ -462,7 +470,7 @@ impl Run<'_> {
                     role_grants::claim_remove(self.pool, guild, slot, user, role)
                         .await?;
                 match claim {
-                    Some(claim) => self.take(&claim).await,
+                    Some(claim) => self.take(&claim, false).await,
                     None => Ok(true),
                 }
             },
@@ -471,8 +479,12 @@ impl Run<'_> {
                     role_grants::claim_resume(self.pool, guild, slot, user, role)
                         .await?;
                 match claim {
-                    Some((claim, true)) => self.resume(&claim, change.reason).await,
-                    Some((claim, false)) => self.take(&claim).await,
+                    Some((claim, Resumed::Add)) => {
+                        self.resume(&claim, change.reason).await
+                    },
+                    Some((claim, resumed)) => {
+                        self.take(&claim, resumed == Resumed::RemoveAgain).await
+                    },
                     None => Ok(true),
                 }
             },
@@ -564,16 +576,18 @@ impl Run<'_> {
         self.finish(claim, added, logged).await
     }
 
-    async fn take(&self, claim: &Claim) -> sqlx::Result<bool> {
+    async fn take(&self, claim: &Claim, again: bool) -> sqlx::Result<bool> {
+        let user = UserId::new(as_u64(claim.user));
+        let role = RoleId::new(as_u64(claim.role));
+        let had_role = again || may_have(self.http, self.guild(), user, role).await;
         let removed = self
             .http
-            .remove_member_role(
-                self.guild(),
-                UserId::new(as_u64(claim.user)),
-                RoleId::new(as_u64(claim.role)),
-                Some(REMOVAL_REASON),
-            )
+            .remove_member_role(self.guild(), user, role, Some(REMOVAL_REASON))
             .await;
+        if removed.is_ok() && !had_role {
+            role_grants::settle(self.pool, claim, Outcome::Removed, None).await?;
+            return Ok(true);
+        }
         let logged =
             self.logged((claim.user, claim.role), Step::Take, REMOVAL_REASON);
         self.finish(claim, removed, logged).await

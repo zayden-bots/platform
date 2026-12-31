@@ -14,6 +14,7 @@ use zayden_app::role_grants::{
     Note,
     Outcome,
     ROLE_TASK,
+    Resumed,
     RuleRef,
     Source,
 };
@@ -131,7 +132,7 @@ async fn claim_remove(pool: &PgPool, user: i64, role: i64) -> Option<Claim> {
     clippy::expect_used,
     reason = "a free helper sits outside the #[test] items clippy.toml exempts"
 )]
-async fn claim_resume(pool: &PgPool, user: i64) -> Option<(Claim, bool)> {
+async fn claim_resume(pool: &PgPool, user: i64) -> Option<(Claim, Resumed)> {
     role_grants::claim_resume(pool, GUILD, Slot::Zayden, user, ROLE)
         .await
         .expect("the claim runs")
@@ -428,8 +429,8 @@ async fn only_the_latest_claim_settles(pool: PgPool) {
     add(&pool, MILESTONE, ROLE, 1).await;
     let first = claim_add(&pool, Slot::Zayden, 1, ROLE).await.unwrap();
     age(&pool, 1).await;
-    let (second, wanted) = claim_resume(&pool, 1).await.unwrap();
-    assert!(wanted);
+    let (second, resumed) = claim_resume(&pool, 1).await.unwrap();
+    assert_eq!(resumed, Resumed::Add);
 
     settle(&pool, &first, Outcome::Placed).await;
     assert_eq!(state(&pool, 1, ROLE).await.as_deref(), Some("adding"));
@@ -499,10 +500,13 @@ async fn a_cut_off_change_is_resumed_either_way(pool: PgPool) {
         change(1, ROLE, ChangeKind::Resume, RELEASED),
         change(2, ROLE, ChangeKind::Resume, RELEASED),
     ]);
-    assert!(claim_resume(&pool, 1).await.unwrap().1);
+    assert_eq!(claim_resume(&pool, 1).await.unwrap().1, Resumed::Add);
     assert_eq!(state(&pool, 1, ROLE).await.as_deref(), Some("adding"));
-    assert!(!claim_resume(&pool, 2).await.unwrap().1);
+    assert_eq!(claim_resume(&pool, 2).await.unwrap().1, Resumed::Remove);
     assert_eq!(state(&pool, 2, ROLE).await.as_deref(), Some("removing"));
+    assert_eq!(claim_resume(&pool, 2).await, None);
+    age(&pool, 2).await;
+    assert_eq!(claim_resume(&pool, 2).await.unwrap().1, Resumed::RemoveAgain);
     assert_eq!(claim_resume(&pool, 3).await, None);
 }
 
