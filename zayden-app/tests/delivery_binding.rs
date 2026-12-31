@@ -3,11 +3,14 @@ use sqlx::PgPool;
 use zayden_app::applications::{ApplicationStore, NewApplication, Slot};
 use zayden_app::delivery::{DeliveryKind, DeliveryStore};
 use zayden_app::guilds::GuildPresence;
+use zayden_app::mod_log::{Choice, Editor, LOG_TASK, LogPayload, Source, choose};
+use zayden_app::tasks::ScheduledTasks;
 
 const ZAYDEN: i64 = 1;
 const MARIA: i64 = 3;
 const GUILD: i64 = 10;
 const CHANNEL: i64 = 50;
+const BY: Editor = Editor { user: 5, slot: Slot::Zayden };
 
 const KINDS: [DeliveryKind; 5] = [
     DeliveryKind::Youtube,
@@ -120,7 +123,7 @@ async fn binding_round_trips_for_every_kind(pool: PgPool) {
         insert_row(&pool, kind).await;
 
         let changed =
-            DeliveryStore::bind_application(&pool, kind, GUILD, Some(MARIA))
+            DeliveryStore::bind_application(&pool, kind, GUILD, Some(MARIA), BY)
                 .await
                 .unwrap();
         let bound =
@@ -137,12 +140,39 @@ async fn binding_the_same_value_again_changes_nothing(pool: PgPool) {
     insert_row(&pool, DeliveryKind::Youtube).await;
     let kind = DeliveryKind::Youtube;
 
-    DeliveryStore::bind_application(&pool, kind, GUILD, Some(MARIA)).await.unwrap();
-    let again = DeliveryStore::bind_application(&pool, kind, GUILD, Some(MARIA))
+    DeliveryStore::bind_application(&pool, kind, GUILD, Some(MARIA), BY)
+        .await
+        .unwrap();
+    let again = DeliveryStore::bind_application(&pool, kind, GUILD, Some(MARIA), BY)
         .await
         .unwrap();
 
     assert!(!again);
+}
+
+#[sqlx::test(migrator = "schema::MIGRATOR")]
+async fn another_poster_is_logged_once(pool: PgPool) {
+    both_present(&pool).await;
+    insert_row(&pool, DeliveryKind::DeadlockPatch).await;
+    let kind = DeliveryKind::DeadlockPatch;
+    let mut conn = pool.acquire().await.unwrap();
+    choose(&mut conn, GUILD, Source::Settings, Choice::Channel(70)).await.unwrap();
+
+    for _ in 0..2 {
+        DeliveryStore::bind_application(&pool, kind, GUILD, Some(MARIA), BY)
+            .await
+            .unwrap();
+    }
+
+    let tasks =
+        ScheduledTasks::claim_due(&pool, ZAYDEN, &[LOG_TASK], 10).await.unwrap();
+    assert_eq!(tasks.len(), 1);
+    let entry = tasks[0].payload::<LogPayload>().unwrap().message;
+    assert_eq!(
+        entry["embeds"][0]["description"],
+        "**By:** <@5> (`5`)\n**Settings:** Deadlock\n\n\
+         **Patch notes posted by:** this server's bot → <@3>"
+    );
 }
 
 #[sqlx::test(migrator = "schema::MIGRATOR")]
@@ -151,9 +181,11 @@ async fn binding_none_clears_the_column(pool: PgPool) {
     insert_row(&pool, DeliveryKind::Patreon).await;
     let kind = DeliveryKind::Patreon;
 
-    DeliveryStore::bind_application(&pool, kind, GUILD, Some(MARIA)).await.unwrap();
+    DeliveryStore::bind_application(&pool, kind, GUILD, Some(MARIA), BY)
+        .await
+        .unwrap();
     let cleared =
-        DeliveryStore::bind_application(&pool, kind, GUILD, None).await.unwrap();
+        DeliveryStore::bind_application(&pool, kind, GUILD, None, BY).await.unwrap();
     let bound = DeliveryStore::bound_application(&pool, kind, GUILD).await.unwrap();
 
     assert!(cleared);
@@ -165,9 +197,10 @@ async fn binding_a_guild_without_a_row_does_nothing(pool: PgPool) {
     both_present(&pool).await;
     let kind = DeliveryKind::DeadlockSquad;
 
-    let changed = DeliveryStore::bind_application(&pool, kind, GUILD, Some(MARIA))
-        .await
-        .unwrap();
+    let changed =
+        DeliveryStore::bind_application(&pool, kind, GUILD, Some(MARIA), BY)
+            .await
+            .unwrap();
     let bound = DeliveryStore::bound_application(&pool, kind, GUILD).await.unwrap();
 
     assert!(!changed);
@@ -220,6 +253,7 @@ async fn rebinding_moves_the_channel_between_bots(pool: PgPool) {
         DeliveryKind::Youtube,
         GUILD,
         Some(MARIA),
+        BY,
     )
     .await
     .unwrap();

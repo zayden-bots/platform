@@ -1,3 +1,4 @@
+pub mod area;
 pub mod bot_config;
 pub mod guild_settings;
 pub mod radio;
@@ -6,6 +7,7 @@ pub mod settings_store;
 pub mod shown;
 pub mod tables;
 
+pub use area::Area;
 pub use bot_config::{
     BotConfig,
     HostingConfig,
@@ -20,7 +22,7 @@ pub use guild_settings::{GUILD_SETTINGS_TTL, GuildSettings};
 pub use radio::{Genre, RadioStation};
 pub use registry::SettingsRegistry;
 pub use settings_store::{SettingsRow, SettingsStore};
-pub use shown::Shown;
+pub use shown::{Field, Shown, added, changes, edited, removed};
 pub use tables::{
     ARCHIVE_NEVER,
     AiSettingsRow,

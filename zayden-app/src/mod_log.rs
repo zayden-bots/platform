@@ -16,6 +16,7 @@ pub const KEEP_TRYING: SignedDuration = SignedDuration::from_hours(24);
 const RETRY: SignedDuration = SignedDuration::from_mins(1);
 const BACKOFF: u32 = 6;
 const BLURPLE: u32 = 0x0072_89da;
+const MAX_DESCRIPTION: usize = 4096;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Source {
@@ -272,10 +273,11 @@ impl Change<'_> {
             text.push(String::new());
             text.extend_from_slice(self.lines);
         }
+        let text: String = text.join("\n").chars().take(MAX_DESCRIPTION).collect();
         json!({
             "embeds": [{
                 "title": self.title,
-                "description": text.join("\n"),
+                "description": text,
                 "color": BLURPLE,
                 "timestamp": Timestamp::now().to_string(),
             }],

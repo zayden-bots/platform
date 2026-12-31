@@ -1,6 +1,8 @@
-use sqlx::PgPool;
+use sqlx::{PgConnection, PgExecutor, PgPool};
 
 use super::DeliveryStore;
+use crate::config::{Area, Shown, changes};
+use crate::mod_log::Editor;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DeliveryKind {
@@ -11,9 +13,46 @@ pub enum DeliveryKind {
     DeadlockSquad,
 }
 
+impl DeliveryKind {
+    const fn area(self) -> Area {
+        Area::new(match self {
+            Self::Youtube => "YouTube",
+            Self::Patreon => "Patreon",
+            Self::DeadlockPatch | Self::DeadlockSummary | Self::DeadlockSquad => {
+                "Deadlock"
+            },
+        })
+    }
+
+    const fn poster_label(self) -> &'static str {
+        match self {
+            Self::Youtube | Self::Patreon => "Posted by",
+            Self::DeadlockPatch => "Patch notes posted by",
+            Self::DeadlockSummary => "Match summaries posted by",
+            Self::DeadlockSquad => "Squad posts posted by",
+        }
+    }
+}
+
+async fn poster(
+    conn: &mut PgConnection,
+    application_id: Option<i64>,
+) -> sqlx::Result<Shown> {
+    let Some(id) = application_id else {
+        return Ok(Shown::plain("this server's bot"));
+    };
+    let bot = sqlx::query_scalar!(
+        "SELECT bot_user_id FROM applications WHERE application_id = $1",
+        id
+    )
+    .fetch_optional(conn)
+    .await?;
+    Ok(Shown::members(bot.as_slice()))
+}
+
 impl DeliveryStore {
     pub async fn bound_application(
-        pool: &PgPool,
+        executor: impl PgExecutor<'_>,
         kind: DeliveryKind,
         guild_id: i64,
     ) -> sqlx::Result<Option<i64>> {
@@ -24,7 +63,7 @@ impl DeliveryStore {
                      WHERE guild_id = $1",
                     guild_id,
                 )
-                .fetch_optional(pool)
+                .fetch_optional(executor)
                 .await?
             },
             DeliveryKind::Patreon => {
@@ -33,7 +72,7 @@ impl DeliveryStore {
                      WHERE guild_id = $1",
                     guild_id,
                 )
-                .fetch_optional(pool)
+                .fetch_optional(executor)
                 .await?
             },
             DeliveryKind::DeadlockPatch => {
@@ -42,7 +81,7 @@ impl DeliveryStore {
                      WHERE guild_id = $1",
                     guild_id,
                 )
-                .fetch_optional(pool)
+                .fetch_optional(executor)
                 .await?
             },
             DeliveryKind::DeadlockSummary => {
@@ -51,7 +90,7 @@ impl DeliveryStore {
                      WHERE guild_id = $1",
                     guild_id,
                 )
-                .fetch_optional(pool)
+                .fetch_optional(executor)
                 .await?
             },
             DeliveryKind::DeadlockSquad => {
@@ -60,7 +99,7 @@ impl DeliveryStore {
                      WHERE guild_id = $1",
                     guild_id,
                 )
-                .fetch_optional(pool)
+                .fetch_optional(executor)
                 .await?
             },
         };
@@ -73,7 +112,12 @@ impl DeliveryStore {
         kind: DeliveryKind,
         guild_id: i64,
         application_id: Option<i64>,
+        by: Editor,
     ) -> sqlx::Result<bool> {
+        let area = kind.area();
+        let mut tx = pool.begin().await?;
+        area.lock(&mut tx, guild_id).await?;
+        let old = Self::bound_application(&mut *tx, kind, guild_id).await?;
         let result = match kind {
             DeliveryKind::Youtube => {
                 sqlx::query!(
@@ -83,7 +127,7 @@ impl DeliveryStore {
                     guild_id,
                     application_id,
                 )
-                .execute(pool)
+                .execute(&mut *tx)
                 .await?
             },
             DeliveryKind::Patreon => {
@@ -94,7 +138,7 @@ impl DeliveryStore {
                     guild_id,
                     application_id,
                 )
-                .execute(pool)
+                .execute(&mut *tx)
                 .await?
             },
             DeliveryKind::DeadlockPatch => {
@@ -105,7 +149,7 @@ impl DeliveryStore {
                     guild_id,
                     application_id,
                 )
-                .execute(pool)
+                .execute(&mut *tx)
                 .await?
             },
             DeliveryKind::DeadlockSummary => {
@@ -116,7 +160,7 @@ impl DeliveryStore {
                     guild_id,
                     application_id,
                 )
-                .execute(pool)
+                .execute(&mut *tx)
                 .await?
             },
             DeliveryKind::DeadlockSquad => {
@@ -127,12 +171,22 @@ impl DeliveryStore {
                     guild_id,
                     application_id,
                 )
-                .execute(pool)
+                .execute(&mut *tx)
                 .await?
             },
         };
 
-        Ok(result.rows_affected() > 0)
+        let changed = result.rows_affected() > 0;
+        if changed {
+            let label = kind.poster_label();
+            let old = poster(&mut tx, old).await?;
+            let new = poster(&mut tx, application_id).await?;
+            let lines = changes(&[(label, old)], &[(label, new)]);
+            area.log(&mut tx, guild_id, by, &lines).await?;
+        }
+        tx.commit().await?;
+
+        Ok(changed)
     }
 
     pub async fn effective_application(

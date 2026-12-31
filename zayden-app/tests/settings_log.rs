@@ -5,11 +5,15 @@ use zayden_app::applications::{ApplicationStore, NewApplication, Slot};
 use zayden_app::config::tables::{SupportSettingsRow, TempVoiceSettingsRow};
 use zayden_app::config::{
     ARCHIVE_NEVER,
+    Area,
     FaqSettingsRow,
     HoneypotSettingsRow,
     LoggingSettingsRow,
     SettingsRow,
     SettingsStore,
+    Shown,
+    added,
+    removed,
 };
 use zayden_app::mod_log::{Choice, Editor, LOG_TASK, LogPayload, Source, choose};
 use zayden_app::modules::{ModuleStore, find};
@@ -305,4 +309,29 @@ async fn a_module_switch_is_logged_when_it_changes_something(pool: PgPool) {
     assert_eq!(switch(Slot::Zayden, true).await, [on]);
     let maria = entry("Module switched off", "\n**Bot:** Maria");
     assert_eq!(switch(Slot::Maria, false).await, [maria]);
+}
+
+#[sqlx::test(migrator = "schema::MIGRATOR")]
+async fn an_area_without_a_store_names_its_channel_and_the_other_bot(pool: PgPool) {
+    setup(&pool).await;
+    let mut conn = pool.acquire().await.unwrap();
+    let area = Area::new("Counting").slot(Slot::Maria).channel(71);
+    let role = Shown::role(Some(72));
+    let lines =
+        [added(&role), removed(format_args!("filter {}", Shown::code("a`b\n")))];
+
+    area.log(&mut conn, GUILD, BY, &lines).await.unwrap();
+    assert_eq!(queued(&pool).await.unwrap(), [(
+        "Settings changed".to_owned(),
+        "**By:** <@5> (`5`)\n**Settings:** Counting\n**Channel:** <#71>\n\
+         **Bot:** Maria\n\n**Added:** <@&72>\n**Removed:** filter `ab`"
+            .to_owned()
+    )]);
+
+    area.slot(Slot::Zayden).log(&mut conn, GUILD, BY, &[added(role)]).await.unwrap();
+    let own = queued(&pool).await.unwrap();
+    assert!(!own[0].1.contains("Bot"), "{own:?}");
+
+    area.log(&mut conn, GUILD, BY, &[]).await.unwrap();
+    assert_eq!(queued(&pool).await.unwrap(), [], "nothing changed");
 }

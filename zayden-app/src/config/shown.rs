@@ -1,4 +1,4 @@
-use std::fmt::Display;
+use std::fmt::{self, Display, Formatter};
 
 const MAX_CODE: usize = 50;
 
@@ -106,6 +106,27 @@ impl Shown {
             },
         }
     }
+}
+
+impl Display for Shown {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        f.write_str(self.printed().as_deref().unwrap_or("hidden"))
+    }
+}
+
+#[must_use]
+pub fn added(what: impl Display) -> String {
+    format!("**Added:** {what}")
+}
+
+#[must_use]
+pub fn edited(what: impl Display) -> String {
+    format!("**Edited:** {what}")
+}
+
+#[must_use]
+pub fn removed(what: impl Display) -> String {
+    format!("**Removed:** {what}")
 }
 
 #[must_use]

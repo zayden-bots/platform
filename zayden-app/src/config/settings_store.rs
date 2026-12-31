@@ -32,7 +32,7 @@ pub trait SettingsRow: Sized + Send + Sync + Clone + 'static {
     ) -> impl Future<Output = Result<Self, sqlx::Error>> + Send;
 }
 
-async fn lock(
+pub(super) async fn lock(
     conn: &mut PgConnection,
     table: &str,
     guild_id: i64,
