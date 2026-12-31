@@ -9,6 +9,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use zayden_app::applications::{ApplicationStore, NewApplication, Slot};
 use zayden_app::mod_log::{
+    Change,
     Channels,
     Choice,
     Editor,
@@ -250,6 +251,45 @@ async fn an_entry_without_an_answer_is_tried_again(pool: PgPool) {
     assert_eq!(waiting(&pool).await.unwrap(), 1);
 }
 
+#[sqlx::test(migrator = "schema::MIGRATOR")]
+async fn a_post_only_joins_the_queue_when_discord_is_down(pool: PgPool) {
+    let discord = discord().await;
+    register(&pool).await;
+    let post = async || {
+        let entry = Entry::new("Role changed").post();
+        let slot = Slot::Zayden;
+        mod_log::post_now(&discord.http, &pool, GUILD, slot, 70, entry).await
+    };
+
+    discord.status.store(200, Ordering::SeqCst);
+    post().await.unwrap();
+    assert_eq!(waiting(&pool).await.unwrap(), 0);
+
+    for status in [400, 403, 404] {
+        discord.status.store(status, Ordering::SeqCst);
+        let refused = post().await.unwrap_err();
+        assert!(matches!(refused, HandlerError::Discord(_)), "{refused:?}");
+        assert_eq!(waiting(&pool).await.unwrap(), 0, "{status}");
+    }
+
+    discord.status.store(500, Ordering::SeqCst);
+    post().await.unwrap();
+    let task = ScheduledTasks::claim_due(&pool, APP, &[LOG_TASK], 2).await.unwrap();
+    let [task] = task.as_slice() else {
+        panic!("{task:?}");
+    };
+    let entry: LogPayload = task.payload().unwrap();
+    assert_eq!((entry.guild, entry.channel), (GUILD, 70));
+    assert_eq!(entry.message["embeds"][0]["title"], "Role changed");
+    assert_eq!(
+        entry.message["allowed_mentions"],
+        json!({ "parse": [], "users": [], "roles": [] })
+    );
+    // The first try can have arrived, so the next one has to carry its nonce.
+    let nonce = entry.message["nonce"].as_str().unwrap();
+    assert!(task.key.ends_with(nonce) && nonce.len() <= 25, "{nonce}");
+}
+
 /// The channel and the text of every entry that waits, by channel.
 async fn entries(pool: &PgPool) -> Vec<(i64, String)> {
     let mut entries: Vec<_> = ScheduledTasks::claim_due(pool, APP, &[LOG_TASK], 10)
@@ -409,11 +449,14 @@ async fn a_changed_setting_is_laid_out_like_every_other_entry(pool: PgPool) {
     let mut conn = pool.acquire().await.unwrap();
     let by = Editor { user: 5, slot: Slot::Zayden };
     let lines = ["**One:** a → b".to_owned(), "**Two:** c → d".to_owned()];
-    let head = [("Settings", "Family")];
+    let change = Change {
+        key: "key",
+        title: "Settings changed",
+        head: &[("Settings", "Family")],
+        lines: &lines,
+    };
 
-    write_change(&mut conn, GUILD, by, "key", "Settings changed", &head, &lines)
-        .await
-        .unwrap();
+    write_change(&mut conn, GUILD, by, &[Source::Settings], change).await.unwrap();
 
     let task = ScheduledTasks::claim_due(&pool, APP, &[LOG_TASK], 1).await.unwrap();
     let written = task[0].payload::<LogPayload>().unwrap().message;
@@ -444,6 +487,17 @@ fn an_entry_carries_its_time_and_escapes_what_members_wrote() {
     assert!(embed["timestamp"].is_string(), "{embed}");
     assert!(text.contains("some\\_name\\_ <@7> (`7`)"), "{text}");
     assert!(text.contains("\\*stop\\* \\[here\\]"), "{text}");
+}
+
+#[test]
+fn an_entry_can_be_older_than_its_post() {
+    let at = "2026-12-31T10:00:00Z".parse().unwrap();
+    let entry = Entry::new("Title").line("Name", "älter").at(at);
+
+    let embed = serde_json::to_value(entry.embed()).unwrap();
+
+    assert_eq!(embed["timestamp"], "2026-12-31T10:00:00Z");
+    assert_eq!(entry.size(), "Title**Name:** älter".chars().count());
 }
 
 #[test]

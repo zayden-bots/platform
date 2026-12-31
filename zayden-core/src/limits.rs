@@ -32,6 +32,8 @@ pub mod embed {
 pub mod message {
     pub const COMPONENTS: usize = 40;
     pub const COMPONENTS_TEXT: usize = 4000;
+    pub const EMBEDS: usize = 10;
+    pub const EMBEDS_TEXT: usize = 6000;
 }
 
 pub mod thread {

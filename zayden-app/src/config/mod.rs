@@ -29,6 +29,7 @@ pub use tables::{
     GreetingsSettingsRow,
     HoneypotSettingsRow,
     JellyfinSettingsRow,
+    LoggingSettingsRow,
     MarketSettingsRow,
     ModerationSettingsRow,
     MusicSettingsRow,

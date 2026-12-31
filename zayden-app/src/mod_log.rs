@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 
 use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
@@ -27,10 +27,12 @@ pub enum Source {
     Settings,
     Marketplace,
     MarketplaceReports,
+    Server,
+    Members,
 }
 
 impl Source {
-    pub const EACH: [Self; 7] = [
+    pub const EACH: [Self; 9] = [
         Self::Infractions,
         Self::Honeypot,
         Self::RoleGrants,
@@ -38,6 +40,8 @@ impl Source {
         Self::Settings,
         Self::Marketplace,
         Self::MarketplaceReports,
+        Self::Server,
+        Self::Members,
     ];
 
     #[must_use]
@@ -51,6 +55,8 @@ impl Source {
             Self::Settings => "settings",
             Self::Marketplace => "marketplace",
             Self::MarketplaceReports => "marketplace.reports",
+            Self::Server => "server",
+            Self::Members => "members",
         }
     }
 
@@ -65,6 +71,8 @@ impl Source {
             Self::Settings => "Settings",
             Self::Marketplace => "Marketplace",
             Self::MarketplaceReports => "Marketplace reports",
+            Self::Server => "Server",
+            Self::Members => "Members",
         }
     }
 
@@ -77,7 +85,9 @@ impl Source {
             | Self::RoleGrants
             | Self::Tickets
             | Self::Settings
-            | Self::Marketplace => Some(Self::All),
+            | Self::Marketplace
+            | Self::Server
+            | Self::Members => Some(Self::All),
             Self::MarketplaceReports => Some(Self::Marketplace),
         }
     }
@@ -212,42 +222,54 @@ pub async fn write(
     send(conn, guild, slot, channel, &key, message).await
 }
 
-fn change_message(
-    title: &str,
-    by: i64,
-    head: &[(&str, &str)],
-    lines: &[String],
-) -> Value {
-    let id = by.cast_unsigned();
-    let mut text = vec![format!("**By:** <@{id}> (`{id}`)")];
-    text.extend(head.iter().map(|(label, value)| format!("**{label}:** {value}")));
-    if !lines.is_empty() {
-        text.push(String::new());
-        text.extend_from_slice(lines);
+#[derive(Debug, Clone, Copy)]
+pub struct Change<'a> {
+    pub key: &'a str,
+    pub title: &'a str,
+    pub head: &'a [(&'a str, &'a str)],
+    pub lines: &'a [String],
+}
+
+impl Change<'_> {
+    fn message(self, by: i64) -> Value {
+        let id = by.cast_unsigned();
+        let mut text = vec![format!("**By:** <@{id}> (`{id}`)")];
+        let head = self.head.iter();
+        text.extend(head.map(|(label, value)| format!("**{label}:** {value}")));
+        if !self.lines.is_empty() {
+            text.push(String::new());
+            text.extend_from_slice(self.lines);
+        }
+        json!({
+            "embeds": [{
+                "title": self.title,
+                "description": text.join("\n"),
+                "color": BLURPLE,
+                "timestamp": Timestamp::now().to_string(),
+            }],
+            "allowed_mentions": { "parse": [] },
+        })
     }
-    json!({
-        "embeds": [{
-            "title": title,
-            "description": text.join("\n"),
-            "color": BLURPLE,
-            "timestamp": Timestamp::now().to_string(),
-        }],
-        "allowed_mentions": { "parse": [] },
-    })
 }
 
 pub async fn write_change(
     conn: &mut PgConnection,
     guild: i64,
     by: Editor,
-    key: &str,
-    title: &str,
-    head: &[(&str, &str)],
-    lines: &[String],
-) -> sqlx::Result<bool> {
-    let key = format!("{key}:{}", Timestamp::now().as_microsecond());
-    let message = change_message(title, by.user, head, lines);
-    write(conn, guild, by.slot, Source::Settings, &key, message).await
+    sources: &[Source],
+    change: Change<'_>,
+) -> sqlx::Result<()> {
+    let channels = Channels::load(&mut *conn, guild).await?;
+    let told: BTreeSet<i64> =
+        sources.iter().filter_map(|source| channels.channel(*source)).collect();
+
+    let at = Timestamp::now().as_microsecond();
+    for channel in told {
+        let key = format!("settings:{}:{channel}:{at}", change.key);
+        let message = change.message(by.user);
+        send(&mut *conn, guild, by.slot, channel, &key, message).await?;
+    }
+    Ok(())
 }
 
 pub async fn send(

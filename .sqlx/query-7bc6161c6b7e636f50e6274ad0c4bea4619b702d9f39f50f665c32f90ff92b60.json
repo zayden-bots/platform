@@ -1,0 +1,41 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            INSERT INTO logging_settings (guild_id, skip_bots)\n            VALUES ($1, $2)\n            ON CONFLICT (guild_id) DO UPDATE SET\n                skip_bots = EXCLUDED.skip_bots,\n                updated_at = now()\n            RETURNING guild_id, skip_bots\n            ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "guild_id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "logging_settings",
+            "name": "guild_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "skip_bots",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "logging_settings",
+            "name": "skip_bots"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Bool"
+      ]
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "7bc6161c6b7e636f50e6274ad0c4bea4619b702d9f39f50f665c32f90ff92b60"
+}

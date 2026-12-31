@@ -17,6 +17,7 @@ pub struct Entry {
     lines: Vec<String>,
     text: String,
     colour: Colour,
+    at: Option<Timestamp>,
 }
 
 impl Entry {
@@ -27,12 +28,19 @@ impl Entry {
             lines: Vec::new(),
             text: String::new(),
             colour: Colour::BLURPLE,
+            at: None,
         }
     }
 
     #[must_use]
     pub const fn colour(mut self, colour: Colour) -> Self {
         self.colour = colour;
+        self
+    }
+
+    #[must_use]
+    pub const fn at(mut self, at: Timestamp) -> Self {
+        self.at = Some(at);
         self
     }
 
@@ -63,21 +71,30 @@ impl Entry {
         self
     }
 
-    #[must_use]
-    pub fn post(&self) -> Post<'static> {
+    fn description(&self) -> String {
         let head = self.lines.join("\n");
         let room = limits::embed::DESCRIPTION
             .saturating_sub(head.chars().count())
             .saturating_sub(2);
         let text = truncate(&self.text, room, "…");
-        let description =
-            if text.is_empty() { head } else { format!("{head}\n\n{text}") };
-        Post::default().embed(
-            CreateEmbed::new()
-                .title(self.title)
-                .description(description)
-                .colour(self.colour)
-                .timestamp(Timestamp::now()),
-        )
+        if text.is_empty() { head } else { format!("{head}\n\n{text}") }
+    }
+
+    #[must_use]
+    pub fn size(&self) -> usize {
+        self.title.chars().count() + self.description().chars().count()
+    }
+
+    pub fn embed(&self) -> CreateEmbed<'static> {
+        CreateEmbed::new()
+            .title(self.title)
+            .description(self.description())
+            .colour(self.colour)
+            .timestamp(self.at.unwrap_or_else(Timestamp::now))
+    }
+
+    #[must_use]
+    pub fn post(&self) -> Post<'static> {
+        Post::default().embed(self.embed())
     }
 }

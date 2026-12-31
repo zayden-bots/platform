@@ -5,6 +5,7 @@ use std::time::Duration;
 
 pub use channels::{set_channels, test};
 pub use entry::{Entry, mention};
+use jiff::Timestamp;
 use serde_json::Value;
 use serenity::all::{ChannelId, CreateAllowedMentions, Http, HttpError, RoleId};
 use sqlx::{PgConnection, PgPool};
@@ -75,6 +76,60 @@ fn arrived(error: &serenity::Error) -> bool {
     )
 }
 
+enum Sent {
+    Done,
+    Refused(HandlerError),
+    Failed(HandlerError),
+}
+
+fn number(message: &mut Value, nonce: String) {
+    if let Some(fields) = message.as_object_mut() {
+        fields.entry("nonce").or_insert_with(|| nonce.into());
+        fields.insert("enforce_nonce".to_owned(), true.into());
+    }
+}
+
+async fn attempt(http: &Http, channel: i64, key: &str, message: &Value) -> Sent {
+    let to = ChannelId::new(as_u64(channel)).widen();
+    let send = http.send_message(to, Vec::new(), message);
+    match timeout(SEND_WITHIN, send).await {
+        Ok(Ok(_)) => Sent::Done,
+        Ok(Err(error)) if arrived(&error) => {
+            warn!(?error, key, "answer to a log entry not read");
+            Sent::Done
+        },
+        Ok(Err(error)) if !is_transient(&error) => Sent::Refused(error.into()),
+        Ok(Err(error)) => Sent::Failed(error.into()),
+        Err(elapsed) => Sent::Failed(HandlerError::new(elapsed)),
+    }
+}
+
+pub async fn post_now(
+    http: &Http,
+    pool: &PgPool,
+    guild: i64,
+    slot: Slot,
+    channel: i64,
+    post: Post<'_>,
+) -> Result<(), HandlerError> {
+    let quiet = post.allowed_mentions(CreateAllowedMentions::new());
+    let mut message = encode(&quiet)?;
+    let at = Timestamp::now().as_microsecond();
+    // 16 digits and 6 more, of the 25 characters that Discord takes.
+    let key = format!("{at}{:06}", as_u64(channel) % 1_000_000);
+    number(&mut message, key.clone());
+
+    let error = match attempt(http, channel, &key, &message).await {
+        Sent::Done => return Ok(()),
+        Sent::Refused(error) => return Err(error),
+        Sent::Failed(error) => error,
+    };
+    warn!(?error, guild, channel, "log entries failed, trying again later");
+    let mut conn = pool.acquire().await?;
+    mod_log::send(&mut conn, guild, slot, channel, &key, message).await?;
+    Ok(())
+}
+
 pub async fn deliver(
     http: &Http,
     pool: &PgPool,
@@ -82,24 +137,13 @@ pub async fn deliver(
     task: &Task,
 ) -> Result<(), HandlerError> {
     let entry: LogPayload = task.payload().map_err(HandlerError::new)?;
-    let channel = ChannelId::new(as_u64(entry.channel)).widen();
     let mut message = entry.message.clone();
-    if let Some(fields) = message.as_object_mut() {
-        // Discord ignores a second message with the same nonce for a few minutes.
-        fields.insert("nonce".to_owned(), task.id.to_string().into());
-        fields.insert("enforce_nonce".to_owned(), true.into());
-    }
+    number(&mut message, task.id.to_string());
 
-    let send = http.send_message(channel, Vec::new(), &message);
-    let error = match timeout(SEND_WITHIN, send).await {
-        Ok(Ok(_)) => return Ok(()),
-        Ok(Err(error)) if arrived(&error) => {
-            warn!(?error, key = task.key, "answer to a log entry not read");
-            return Ok(());
-        },
-        Ok(Err(error)) if !is_transient(&error) => return Err(error.into()),
-        Ok(Err(error)) => HandlerError::from(error),
-        Err(elapsed) => HandlerError::new(elapsed),
+    let error = match attempt(http, entry.channel, &task.key, &message).await {
+        Sent::Done => return Ok(()),
+        Sent::Refused(error) => return Err(error),
+        Sent::Failed(error) => error,
     };
 
     let mut conn = pool.acquire().await?;

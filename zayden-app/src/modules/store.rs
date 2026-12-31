@@ -11,7 +11,7 @@ use super::{ModuleDef, command_modules};
 use crate::applications::Slot;
 use crate::events::Channel;
 use crate::guilds::JoinKind;
-use crate::mod_log::{Editor, write_change};
+use crate::mod_log::{Change, Editor, Source, write_change};
 use crate::parents::ensure_guild;
 
 pub type ModuleStates = HashMap<String, bool>;
@@ -223,7 +223,8 @@ impl ModuleStore {
                 head.push(("Bot", slot.name()));
             }
             let key = format!("module:{}:{}", slot.as_str(), module.id);
-            write_change(&mut tx, guild_id, by, &key, title, &head, &[]).await?;
+            let change = Change { key: &key, title, head: &head, lines: &[] };
+            write_change(&mut tx, guild_id, by, &[Source::Settings], change).await?;
         }
         tx.commit().await?;
 

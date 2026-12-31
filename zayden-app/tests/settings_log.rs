@@ -7,6 +7,7 @@ use zayden_app::config::{
     ARCHIVE_NEVER,
     FaqSettingsRow,
     HoneypotSettingsRow,
+    LoggingSettingsRow,
     SettingsRow,
     SettingsStore,
 };
@@ -85,6 +86,35 @@ async fn a_changed_setting_is_logged_with_its_old_and_new_value(pool: PgPool) {
     honeypot.update_unlogged(GUILD, |row| row.points = 0).await.unwrap();
     assert_eq!(queued(&pool).await.unwrap(), []);
     assert_eq!(honeypot.get(GUILD).await.unwrap().points, 0);
+}
+
+#[sqlx::test(migrator = "schema::MIGRATOR")]
+async fn leaving_bots_out_is_told_in_the_logs_that_it_changes(pool: PgPool) {
+    setup(&pool).await;
+    let mut conn = pool.acquire().await.unwrap();
+    for (source, choice) in
+        [(Source::All, Choice::Channel(71)), (Source::Members, Choice::Channel(72))]
+    {
+        choose(&mut conn, GUILD, source, choice).await.unwrap();
+    }
+    let logging = store::<LoggingSettingsRow>(&pool);
+
+    logging.update(GUILD, BY, |row| row.skip_bots = true).await.unwrap();
+
+    let tasks =
+        ScheduledTasks::claim_due(&pool, APP, &[LOG_TASK], 10).await.unwrap();
+    let mut told: Vec<_> = tasks
+        .iter()
+        .map(|task| task.payload::<LogPayload>().unwrap().channel)
+        .collect();
+    told.sort_unstable();
+    assert_eq!(told, [70, 71, 72]);
+
+    for source in [Source::Settings, Source::Members] {
+        choose(&mut conn, GUILD, source, Choice::Follow).await.unwrap();
+    }
+    logging.update(GUILD, BY, |row| row.skip_bots = false).await.unwrap();
+    assert_eq!(queued(&pool).await.unwrap().len(), 1, "one channel, one entry");
 }
 
 #[sqlx::test(migrator = "schema::MIGRATOR")]
