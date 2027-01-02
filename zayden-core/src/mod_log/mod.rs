@@ -12,7 +12,7 @@ use sqlx::{PgConnection, PgPool};
 use tokio::time::timeout;
 use tracing::warn;
 use zayden_app::applications::Slot;
-use zayden_app::mod_log::{self, LogPayload, Source};
+use zayden_app::mod_log::{self, Event, LogPayload};
 use zayden_app::tasks::Task;
 
 use crate::error::HandlerError;
@@ -27,26 +27,26 @@ pub async fn write(
     conn: &mut PgConnection,
     guild: i64,
     slot: Slot,
-    source: Source,
+    event: Event,
     key: &str,
     post: Post<'_>,
 ) -> sqlx::Result<bool> {
     let quiet = post.allowed_mentions(CreateAllowedMentions::new());
-    queue(conn, guild, slot, source, key, &quiet).await
+    queue(conn, guild, slot, event, key, &quiet).await
 }
 
 pub async fn write_to(
     conn: &mut PgConnection,
     guild: i64,
     slot: Slot,
-    source: Source,
+    event: Event,
     key: &str,
     post: Post<'_>,
     role: RoleId,
 ) -> sqlx::Result<bool> {
     let mentions = CreateAllowedMentions::new().roles(vec![role]);
     let post = post.allowed_mentions(mentions);
-    queue(conn, guild, slot, source, key, &post).await
+    queue(conn, guild, slot, event, key, &post).await
 }
 
 pub(crate) fn quiet(entry: &Entry) -> sqlx::Result<Value> {
@@ -57,11 +57,11 @@ async fn queue(
     conn: &mut PgConnection,
     guild: i64,
     slot: Slot,
-    source: Source,
+    event: Event,
     key: &str,
     post: &Post<'_>,
 ) -> sqlx::Result<bool> {
-    mod_log::write(conn, guild, slot, source, key, encode(post)?).await
+    mod_log::write(conn, guild, slot, event, key, encode(post)?).await
 }
 
 fn encode(post: &Post<'_>) -> sqlx::Result<Value> {

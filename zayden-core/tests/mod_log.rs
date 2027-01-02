@@ -13,8 +13,10 @@ use zayden_app::mod_log::{
     Channels,
     Choice,
     Editor,
+    Event,
     LOG_TASK,
     LogPayload,
+    Row,
     Source,
     write_change,
 };
@@ -133,8 +135,8 @@ async fn queued_entry(pool: &PgPool) -> Task {
     let mut conn = pool.acquire().await.expect("a connection");
     let post = Post::content("<@1> @everyone")
         .allowed_mentions(CreateAllowedMentions::new().everyone(true));
-    let source = Source::Marketplace;
-    mod_log::write(&mut conn, GUILD, Slot::Zayden, source, "1", post)
+    let event = Event::MarketplacePosted;
+    mod_log::write(&mut conn, GUILD, Slot::Zayden, event, "1", post)
         .await
         .expect("the entry is queued");
     ScheduledTasks::claim_due(pool, APP, &[LOG_TASK], 1)
@@ -178,9 +180,9 @@ async fn an_entry_for_a_role_pings_only_that_role(pool: PgPool) {
     let mut conn = pool.acquire().await.unwrap();
     let post = Post::content("<@&5> <@1> @everyone")
         .allowed_mentions(CreateAllowedMentions::new().everyone(true));
-    let (source, role) = (Source::MarketplaceReports, RoleId::new(5));
+    let (event, role) = (Event::MarketplaceReports, RoleId::new(5));
 
-    mod_log::write_to(&mut conn, GUILD, Slot::Zayden, source, "2", post, role)
+    mod_log::write_to(&mut conn, GUILD, Slot::Zayden, event, "2", post, role)
         .await
         .unwrap();
 
@@ -306,9 +308,14 @@ async fn entries(pool: &PgPool) -> Vec<(i64, String)> {
     entries
 }
 
-async fn pick(pool: &PgPool, picks: &[(Source, Choice)]) -> sqlx::Result<()> {
+async fn pick<R: Into<Row> + Copy + Sync>(
+    pool: &PgPool,
+    picks: &[(R, Choice)],
+) -> sqlx::Result<()> {
+    let picks: Vec<(Row, Choice)> =
+        picks.iter().map(|&(row, choice)| (row.into(), choice)).collect();
     let mut tx = pool.begin().await?;
-    set_channels(&mut tx, GUILD, Slot::Zayden, 5, picks).await?;
+    set_channels(&mut tx, GUILD, Slot::Zayden, 5, &picks).await?;
     tx.commit().await
 }
 
@@ -366,7 +373,7 @@ async fn a_save_during_another_one_tells_the_channel_it_replaces(pool: PgPool) {
     entries(&pool).await;
 
     let mut first = pool.begin().await.unwrap();
-    let moved = [(Source::Infractions, Choice::Channel(71))];
+    let moved = [(Source::Infractions.into(), Choice::Channel(71))];
     set_channels(&mut first, GUILD, Slot::Zayden, 5, &moved).await.unwrap();
     let second = tokio::spawn({
         let pool = pool.clone();
@@ -436,9 +443,115 @@ async fn a_test_goes_once_to_every_channel_in_use(pool: PgPool) {
 
     let tests = entries(&pool).await;
     assert_eq!(tests.len(), 2, "{tests:?}");
-    assert!(tests[0].1.contains("Marketplace, Marketplace reports"));
+    assert!(tests[0].1.contains("Settings, Marketplace, Server details, Channels"));
     assert!(!tests[0].1.contains("Honeypot"), "{}", tests[0].1);
     assert!(tests[1].1.contains("Infractions"), "{}", tests[1].1);
+}
+
+#[sqlx::test(migrator = "schema::MIGRATOR")]
+async fn a_test_names_an_event_only_where_it_differs(pool: PgPool) {
+    register(&pool).await;
+    pick(&pool, &[
+        (Row::from(Source::Automod), Choice::Channel(70)),
+        (Event::AutomodDeleted.into(), Choice::Channel(71)),
+        (Event::AutomodName.into(), Choice::Channel(70)),
+        (Event::AutomodFilter.into(), Choice::Off),
+        (Event::MessagesPinned.into(), Choice::Channel(71)),
+    ])
+    .await
+    .unwrap();
+    entries(&pool).await;
+    let mut conn = pool.acquire().await.unwrap();
+
+    assert_eq!(test(&mut conn, GUILD, Slot::Zayden, 5).await.unwrap(), 2);
+
+    let here = |names| format!("**By:** <@5> (`5`)\n**Logged here:** {names}");
+    assert_eq!(entries(&pool).await, [
+        (70, here("AutoMod")),
+        (71, here("Rule deleted (AutoMod), Pinned or unpinned (Messages)")),
+    ]);
+}
+
+#[sqlx::test(migrator = "schema::MIGRATOR")]
+async fn a_moved_event_is_told_with_the_log_it_followed(pool: PgPool) {
+    register(&pool).await;
+    pick(&pool, &[(Source::Server, Choice::Channel(70))]).await.unwrap();
+    entries(&pool).await;
+
+    pick(&pool, &[
+        (Row::from(Source::Roles), Choice::Channel(71)),
+        (Event::RolesLook.into(), Choice::Off),
+        (Event::JoinsLeft.into(), Choice::Channel(72)),
+    ])
+    .await
+    .unwrap();
+
+    let by = |lines| format!("**By:** <@5> (`5`)\n\n{lines}");
+    let roles = "**Roles:** same as server changes → <#71>";
+    let look = "**Color, icon or display changed (Roles):** same as Roles → off";
+    assert_eq!(entries(&pool).await, [
+        (70, by([roles, look].join("\n"))),
+        (71, by(roles.to_owned())),
+        (72, by("**Left (Joins):** same as Joins → <#72>".to_owned())),
+    ]);
+}
+
+#[sqlx::test(migrator = "schema::MIGRATOR")]
+async fn many_changes_are_told_over_several_entries(pool: PgPool) {
+    register(&pool).await;
+    let sources = Source::EACH.iter().map(|source| (*source, Choice::Channel(70)));
+    pick(&pool, &sources.collect::<Vec<_>>()).await.unwrap();
+    entries(&pool).await;
+
+    let off = Event::EACH.iter().map(|event| (*event, Choice::Off));
+    pick(&pool, &off.collect::<Vec<_>>()).await.unwrap();
+
+    let told = entries(&pool).await;
+    assert!(told.len() > 1, "{}", told.len());
+    for event in Event::EACH {
+        let source = event.source().label();
+        let line = format!("**{event}:** same as {source} → off");
+        let times = told.iter().filter(|(channel, text)| {
+            *channel == 70 && text.lines().any(|it| it == line)
+        });
+        assert_eq!(times.count(), 1, "{line}");
+    }
+}
+
+async fn keep_text(pool: &PgPool) -> sqlx::Result<()> {
+    sqlx::query!(
+        "INSERT INTO logged_messages (message_id, guild_id, expires_at)
+         VALUES (1, $1, now() + interval '1 day')",
+        GUILD
+    )
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+async fn texts(pool: &PgPool) -> sqlx::Result<i64> {
+    sqlx::query_scalar!(r#"SELECT count(*) AS "kept!" FROM logged_messages"#)
+        .fetch_one(pool)
+        .await
+}
+
+#[sqlx::test(migrator = "schema::MIGRATOR")]
+async fn texts_go_once_nothing_needs_them(pool: PgPool) {
+    register(&pool).await;
+    let messages = Row::from(Source::Messages);
+    let edited = Row::from(Event::MessagesEdited);
+    pick(&pool, &[(messages, Choice::Channel(70))]).await.unwrap();
+    keep_text(&pool).await.unwrap();
+
+    let moved = [(messages, Choice::Follow), (edited, Choice::Channel(71))];
+    pick(&pool, &moved).await.unwrap();
+    assert_eq!(texts(&pool).await.unwrap(), 1, "the edits still need them");
+
+    let pins = Row::from(Event::MessagesPinned);
+    pick(&pool, &[(edited, Choice::Follow), (pins, Choice::Channel(71))])
+        .await
+        .unwrap();
+    assert_eq!(texts(&pool).await.unwrap(), 0, "gone at once");
 }
 
 #[sqlx::test(migrator = "schema::MIGRATOR")]
@@ -456,7 +569,8 @@ async fn a_changed_setting_is_laid_out_like_every_other_entry(pool: PgPool) {
         lines: &lines,
     };
 
-    write_change(&mut conn, GUILD, by, &[Source::Settings], change).await.unwrap();
+    let event = Event::SettingsChanged;
+    write_change(&mut conn, GUILD, by, event, &[], change).await.unwrap();
 
     let task = ScheduledTasks::claim_due(&pool, APP, &[LOG_TASK], 1).await.unwrap();
     let written = task[0].payload::<LogPayload>().unwrap().message;

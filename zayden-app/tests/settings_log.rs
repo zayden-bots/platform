@@ -15,7 +15,15 @@ use zayden_app::config::{
     added,
     removed,
 };
-use zayden_app::mod_log::{Choice, Editor, LOG_TASK, LogPayload, Source, choose};
+use zayden_app::mod_log::{
+    Choice,
+    Editor,
+    Event,
+    LOG_TASK,
+    LogPayload,
+    Source,
+    choose,
+};
 use zayden_app::modules::{ModuleStore, find};
 use zayden_app::parents::ensure_guild;
 use zayden_app::tasks::ScheduledTasks;
@@ -280,6 +288,42 @@ async fn saves_at_the_same_time_all_count(pool: PgPool) {
         .unwrap()
         .unwrap();
     assert_eq!(row.purge_seconds, HoneypotSettingsRow::DEFAULT_PURGE_SECONDS + 4);
+}
+
+#[sqlx::test(migrator = "schema::MIGRATOR")]
+async fn a_change_is_told_where_single_events_of_its_logs_go(pool: PgPool) {
+    setup(&pool).await;
+    let mut conn = pool.acquire().await.unwrap();
+    let picks = [
+        (Event::AutomodDeleted, 71),
+        (Event::MessagesPinned, 72),
+        (Event::TicketsClosed, 73),
+        (Event::SettingsModules, 74),
+    ];
+    for (event, channel) in picks {
+        choose(&mut conn, GUILD, event, Choice::Channel(channel)).await.unwrap();
+    }
+    let told = async || {
+        let tasks = ScheduledTasks::claim_due(&pool, APP, &[LOG_TASK], 10);
+        let tasks = tasks.await.unwrap();
+        let entries = tasks.iter().map(|task| task.payload::<LogPayload>().unwrap());
+        let mut channels: Vec<_> = entries.map(|entry| entry.channel).collect();
+        channels.sort_unstable();
+        channels
+    };
+
+    let logging = store::<LoggingSettingsRow>(&pool);
+    logging.update(GUILD, BY, |row| row.skip_bots = true).await.unwrap();
+    assert_eq!(told().await, [70, 71, 72]);
+
+    let honeypot = store::<HoneypotSettingsRow>(&pool);
+    honeypot.update(GUILD, BY, |row| row.points = 1).await.unwrap();
+    assert_eq!(told().await, [70]);
+
+    let modules = ModuleStore::new(pool.clone());
+    let music = find("music").unwrap();
+    modules.switch(GUILD, Slot::Zayden, music, false, BY).await.unwrap();
+    assert_eq!(told().await, [74]);
 }
 
 #[sqlx::test(migrator = "schema::MIGRATOR")]

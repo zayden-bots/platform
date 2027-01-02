@@ -17,7 +17,7 @@ use serenity::all::{
 use sqlx::PgPool;
 use tracing::{debug, warn};
 use zayden_app::applications::Slot;
-use zayden_app::mod_log::Source;
+use zayden_app::mod_log::Event;
 use zayden_app::role_grants::{
     self,
     Change,
@@ -80,11 +80,12 @@ impl Logged<'_> {
             .line("Why", escape_markdown(self.reason))
     }
 
-    fn done(&self) -> sqlx::Result<Value> {
-        mod_log::quiet(&self.entry(match self.step {
-            Step::Give => "Role given",
-            Step::Take => "Role taken away",
-        }))
+    fn done(&self) -> sqlx::Result<(Event, Value)> {
+        let (event, title) = match self.step {
+            Step::Give => (Event::RoleGrantsGiven, "Role given"),
+            Step::Take => (Event::RoleGrantsTaken, "Role taken away"),
+        };
+        Ok((event, mod_log::quiet(&self.entry(title))?))
     }
 
     async fn refused(&self, pool: &PgPool, error: &RoleError) {
@@ -112,8 +113,8 @@ impl Logged<'_> {
         let mut conn = pool.acquire().await?;
         let step = self.step;
         let key = format!("refused:{step:?}:{}:{}", self.role, self.slot.as_str());
-        let (guild, slot, source) = (self.guild, self.slot, Source::RoleGrants);
-        mod_log::write(&mut conn, guild, slot, source, &key, entry.post()).await
+        let (guild, slot, event) = (self.guild, self.slot, Event::RoleGrantsRefused);
+        mod_log::write(&mut conn, guild, slot, event, &key, entry.post()).await
     }
 }
 

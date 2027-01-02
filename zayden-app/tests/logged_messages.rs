@@ -1,10 +1,12 @@
+use std::time::Duration;
+
 use jiff::{SignedDuration, Timestamp};
 use sqlx::PgPool;
 use zayden_app::applications::{ApplicationStore, Keyring, NewApplication, Slot};
 use zayden_app::entitlement::Tier;
 use zayden_app::guilds::GuildPresence;
 use zayden_app::logged_messages::{Kept, Said, forget, keep, purge, read, window};
-use zayden_app::mod_log::{Choice, Source, choose};
+use zayden_app::mod_log::{Choice, Event, Row, Source, choose, keeping_texts, lock};
 
 const KEY: &str = "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=";
 const OTHER_KEY: &str = "AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI=";
@@ -58,16 +60,16 @@ async fn server(pool: &PgPool, guild: i64) {
         ApplicationStore::register_default(pool, &bot).await.unwrap();
         GuildPresence::joined(pool, guild, id, Timestamp::now()).await.unwrap();
     }
-    pick(pool, guild, Choice::Channel(70)).await;
+    pick(pool, guild, Source::Messages, Choice::Channel(70)).await;
 }
 
 #[expect(
     clippy::unwrap_used,
     reason = "a free helper sits outside the #[test] items clippy.toml exempts"
 )]
-async fn pick(pool: &PgPool, guild: i64, choice: Choice) {
+async fn pick(pool: &PgPool, guild: i64, row: impl Into<Row>, choice: Choice) {
     let mut conn = pool.acquire().await.unwrap();
-    choose(&mut conn, guild, Source::Messages, choice).await.unwrap();
+    choose(&mut conn, guild, row, choice).await.unwrap();
 }
 
 #[expect(
@@ -153,10 +155,69 @@ async fn a_purge_removes_what_ran_out_or_isnt_wanted(pool: PgPool) {
     assert_eq!(purge(&pool).await.unwrap(), 1);
     assert_eq!(left(&pool).await, [1, 3, 4]);
 
-    pick(&pool, off, Choice::Off).await;
-    assert_eq!(left(&pool).await, [1, 4], "gone at once");
-    keep(&mut conn, &keyring(KEY), &[kept(5, off, "", 1)]).await.unwrap();
+    pick(&pool, off, Source::Messages, Choice::Off).await;
     GuildPresence::left(&pool, gone, ZAYDEN).await.unwrap();
     assert_eq!(purge(&pool).await.unwrap(), 2, "Maria doesn't have this log");
     assert_eq!(left(&pool).await, [1]);
+}
+
+#[sqlx::test(migrator = "schema::MIGRATOR")]
+async fn a_purge_leaves_the_texts_of_a_log_that_is_being_switched_on(pool: PgPool) {
+    server(&pool, GUILD).await;
+    pick(&pool, GUILD, Source::Messages, Choice::Off).await;
+    let mut conn = pool.acquire().await.unwrap();
+    keep(&mut conn, &keyring(KEY), &[kept(1, GUILD, "", 1)]).await.unwrap();
+
+    let mut saving = pool.begin().await.unwrap();
+    lock(&mut saving, GUILD).await.unwrap();
+    let on = Choice::Channel(70);
+    choose(&mut saving, GUILD, Source::Messages, on).await.unwrap();
+    let purging = tokio::spawn({
+        let pool = pool.clone();
+        async move { purge(&pool).await }
+    });
+    while sqlx::query_scalar!(
+        r#"SELECT count(*) AS "waiting!" FROM pg_stat_activity
+           WHERE datname = current_database() AND wait_event_type = 'Lock'"#
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap()
+        == 0
+    {
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    saving.commit().await.unwrap();
+
+    assert_eq!(purging.await.unwrap().unwrap(), 0);
+    assert_eq!(left(&pool).await, [1]);
+}
+
+#[sqlx::test(migrator = "schema::MIGRATOR")]
+async fn a_purge_leaves_what_a_single_event_needs(pool: PgPool) {
+    let to = Choice::Channel(70);
+    let messages = Row::from(Source::Messages);
+    let servers = [
+        (1, messages, to, true),
+        (2, Event::MessagesDeleted.into(), to, true),
+        (3, Event::MessagesPinned.into(), to, false),
+        (4, Source::Voice.into(), to, false),
+        (5, Event::MessagesEdited.into(), Choice::Off, false),
+    ];
+    let mut conn = pool.acquire().await.unwrap();
+    for (guild, row, choice, _) in servers {
+        server(&pool, guild).await;
+        pick(&pool, guild, messages, Choice::Follow).await;
+        pick(&pool, guild, row, choice).await;
+        let message = kept(guild, guild, "", 1);
+        keep(&mut conn, &keyring(KEY), &[message]).await.unwrap();
+    }
+
+    let guilds = servers.map(|(guild, ..)| guild);
+    let keeping = keeping_texts(&pool, &guilds).await.unwrap();
+    for (guild, row, _, keeps) in servers {
+        assert_eq!(keeping.contains(&guild), keeps, "{row}");
+    }
+    assert_eq!(purge(&pool).await.unwrap(), 3);
+    assert_eq!(left(&pool).await, [1, 2]);
 }

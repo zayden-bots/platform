@@ -9,6 +9,7 @@ use tracing::warn;
 
 use crate::applications::{ApplicationError, Keyring, SealedMessage, SealedToken};
 use crate::entitlement::Tier;
+use crate::mod_log::{Channels, keeping_texts, lock};
 
 pub const LEFT_OUT_FOR: SignedDuration = window(Tier::Ultra);
 const PURGED_AT_ONCE: i64 = 10_000;
@@ -168,37 +169,51 @@ pub async fn purge(pool: &PgPool) -> sqlx::Result<u64> {
         }
     }
 
-    let stopped = sqlx::query_scalar!(
-        "SELECT id FROM guilds
-         WHERE EXISTS (SELECT 1 FROM logged_messages WHERE guild_id = guilds.id)
-             AND NOT (
-                 EXISTS (
-                     SELECT 1 FROM mod_log_channels
-                     WHERE guild_id = guilds.id AND source = 'messages'
-                         AND channel_id IS NOT NULL
-                 )
-                 AND EXISTS (
-                     SELECT 1 FROM guild_presence
-                     JOIN applications USING (application_id)
-                     WHERE guild_id = guilds.id AND slot = 'zayden'
-                         AND left_at IS NULL
-                 )
-             )"
+    let kept = sqlx::query!(
+        r#"SELECT id, EXISTS (
+               SELECT 1 FROM guild_presence
+               JOIN applications USING (application_id)
+               WHERE guild_id = guilds.id AND slot = 'zayden' AND left_at IS NULL
+           ) AS "has_zayden!"
+           FROM guilds
+           WHERE EXISTS (SELECT 1 FROM logged_messages WHERE guild_id = guilds.id)"#
     )
     .fetch_all(pool)
     .await?;
+    let ids: Vec<i64> = kept.iter().map(|guild| guild.id).collect();
+    let keeping = keeping_texts(pool, &ids).await?;
+    for guild in kept {
+        if !(guild.has_zayden && keeping.contains(&guild.id)) {
+            purged += purge_server(pool, guild.id, guild.has_zayden).await?;
+        }
+    }
+    Ok(purged)
+}
+
+async fn purge_server(
+    pool: &PgPool,
+    guild: i64,
+    has_zayden: bool,
+) -> sqlx::Result<u64> {
+    let mut purged = 0;
     loop {
+        let mut tx = pool.begin().await?;
+        // A log that was just switched on already has texts that it needs.
+        lock(&mut tx, guild).await?;
+        if has_zayden && Channels::load(&mut *tx, guild).await?.keeps_texts() {
+            return Ok(purged);
+        }
         let unwanted = sqlx::query!(
             "DELETE FROM logged_messages WHERE message_id IN (
-                 SELECT message_id FROM logged_messages
-                 WHERE guild_id = ANY($1) LIMIT $2
+                 SELECT message_id FROM logged_messages WHERE guild_id = $1 LIMIT $2
              )",
-            &stopped,
+            guild,
             PURGED_AT_ONCE
         )
-        .execute(pool)
+        .execute(&mut *tx)
         .await?
         .rows_affected();
+        tx.commit().await?;
         purged += unwanted;
         if unwanted == 0 {
             return Ok(purged);

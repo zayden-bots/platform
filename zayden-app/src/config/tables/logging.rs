@@ -23,8 +23,15 @@ impl LoggingSettingsRow {
 impl SettingsRow for LoggingSettingsRow {
     const LABEL: &'static str = "Logs";
     const LOGS: &'static [Source] = &[
-        Source::Settings,
-        Source::Server,
+        Source::ServerDetails,
+        Source::Channels,
+        Source::Roles,
+        Source::Invites,
+        Source::Webhooks,
+        Source::Emoji,
+        Source::Apps,
+        Source::Automod,
+        Source::Onboarding,
         Source::Members,
         Source::Joins,
         Source::Voice,

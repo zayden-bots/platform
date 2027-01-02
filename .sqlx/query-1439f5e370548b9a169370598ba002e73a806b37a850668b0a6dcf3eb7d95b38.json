@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO logged_messages (message_id, guild_id, expires_at)\n         VALUES (1, $1, now() + interval '1 day')",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "1439f5e370548b9a169370598ba002e73a806b37a850668b0a6dcf3eb7d95b38"
+}

@@ -9,13 +9,14 @@ use tracing::warn;
 
 use super::shown::{Field, changes};
 use crate::events::AppEvent;
-use crate::mod_log::{Change, Editor, Source, write_change};
+use crate::mod_log::{Change, Editor, Event, Source, write_change};
 use crate::parents::ensure_guild;
 
 pub trait SettingsRow: Sized + Send + Sync + Clone + 'static {
     const TABLE: &'static str;
     const LABEL: &'static str;
-    const LOGS: &'static [Source] = &[Source::Settings];
+    /// The logs that it changes, which are told too.
+    const LOGS: &'static [Source] = &[];
 
     fn empty(guild_id: i64) -> Self;
 
@@ -138,7 +139,9 @@ impl<Row: SettingsRow> SettingsStore<Row> {
                     head: &[("Settings", Row::LABEL)],
                     lines: &lines,
                 };
-                write_change(&mut tx, guild_id, by, Row::LOGS, change).await?;
+                let event = Event::SettingsChanged;
+                write_change(&mut tx, guild_id, by, event, Row::LOGS, change)
+                    .await?;
             }
         }
         tx.commit().await?;

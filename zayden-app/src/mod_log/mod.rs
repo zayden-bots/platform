@@ -1,12 +1,14 @@
+mod event;
+
 use std::collections::{BTreeSet, HashMap, HashSet};
 
+pub use event::{Event, Flag, Row, Source};
 use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sqlx::{PgConnection, PgExecutor};
 
 use crate::applications::Slot;
-use crate::logged_messages::forget_server;
 use crate::parents::ensure_guild;
 use crate::tasks::{NewTask, ScheduledTasks};
 
@@ -17,95 +19,6 @@ const RETRY: SignedDuration = SignedDuration::from_mins(1);
 const BACKOFF: u32 = 6;
 const BLURPLE: u32 = 0x0072_89da;
 const MAX_DESCRIPTION: usize = 4096;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum Source {
-    /// The channel for every source without a choice of its own.
-    All,
-    Infractions,
-    Honeypot,
-    RoleGrants,
-    Tickets,
-    Settings,
-    Marketplace,
-    MarketplaceReports,
-    Server,
-    Members,
-    Joins,
-    Voice,
-    Messages,
-}
-
-impl Source {
-    pub const EACH: [Self; 12] = [
-        Self::Infractions,
-        Self::Honeypot,
-        Self::RoleGrants,
-        Self::Tickets,
-        Self::Settings,
-        Self::Marketplace,
-        Self::MarketplaceReports,
-        Self::Server,
-        Self::Members,
-        Self::Joins,
-        Self::Voice,
-        Self::Messages,
-    ];
-
-    #[must_use]
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::All => "all",
-            Self::Infractions => "infractions",
-            Self::Honeypot => "honeypot",
-            Self::RoleGrants => "role_grants",
-            Self::Tickets => "tickets",
-            Self::Settings => "settings",
-            Self::Marketplace => "marketplace",
-            Self::MarketplaceReports => "marketplace.reports",
-            Self::Server => "server",
-            Self::Members => "members",
-            Self::Joins => "joins",
-            Self::Voice => "voice",
-            Self::Messages => "messages",
-        }
-    }
-
-    #[must_use]
-    pub const fn label(self) -> &'static str {
-        match self {
-            Self::All => "Main log",
-            Self::Infractions => "Infractions",
-            Self::Honeypot => "Honeypot",
-            Self::RoleGrants => "Roles",
-            Self::Tickets => "Tickets",
-            Self::Settings => "Settings",
-            Self::Marketplace => "Marketplace",
-            Self::MarketplaceReports => "Marketplace reports",
-            Self::Server => "Server",
-            Self::Members => "Members",
-            Self::Joins => "Joins",
-            Self::Voice => "Voice",
-            Self::Messages => "Messages",
-        }
-    }
-
-    #[must_use]
-    pub const fn follows(self) -> Option<Self> {
-        match self {
-            Self::All | Self::Joins | Self::Voice | Self::Messages => None,
-            Self::Infractions
-            | Self::Honeypot
-            | Self::RoleGrants
-            | Self::Tickets
-            | Self::Settings
-            | Self::Marketplace
-            | Self::Server
-            | Self::Members => Some(Self::All),
-            Self::MarketplaceReports => Some(Self::Marketplace),
-        }
-    }
-}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Editor {
@@ -137,20 +50,70 @@ impl Channels {
         Ok(Self(rows.into_iter().map(|row| (row.source, row.channel_id)).collect()))
     }
 
+    async fn load_each(
+        executor: impl PgExecutor<'_>,
+        guilds: &[i64],
+    ) -> sqlx::Result<HashMap<i64, Self>> {
+        let rows = sqlx::query!(
+            "SELECT guild_id, source, channel_id FROM mod_log_channels
+             WHERE guild_id = ANY($1)",
+            guilds
+        )
+        .fetch_all(executor)
+        .await?;
+        let mut each: HashMap<i64, Self> = HashMap::new();
+        for row in rows {
+            let channels = each.entry(row.guild_id).or_default();
+            channels.0.insert(row.source, row.channel_id);
+        }
+        Ok(each)
+    }
+
     #[must_use]
-    pub fn choice(&self, source: Source) -> Choice {
-        self.0.get(source.as_str()).map_or(Choice::Follow, |channel| {
+    pub fn choice(&self, row: impl Into<Row>) -> Choice {
+        self.0.get(row.into().key()).map_or(Choice::Follow, |channel| {
             channel.map_or(Choice::Off, Choice::Channel)
         })
     }
 
     #[must_use]
-    pub fn channel(&self, source: Source) -> Option<i64> {
-        match self.choice(source) {
-            Choice::Follow => self.channel(source.follows()?),
+    pub fn channel(&self, event: Event) -> Option<i64> {
+        self.channel_of(event)
+    }
+
+    #[must_use]
+    pub fn channel_of(&self, row: impl Into<Row>) -> Option<i64> {
+        let row = row.into();
+        match self.choice(row) {
+            Choice::Follow => self.channel_of(row.follows()?),
             Choice::Off => None,
             Choice::Channel(channel) => Some(channel),
         }
+    }
+
+    #[must_use]
+    pub fn keeps_texts(&self) -> bool {
+        [
+            Event::MessagesEdited,
+            Event::MessagesDeleted,
+            Event::MessagesDeletedTogether,
+        ]
+        .into_iter()
+        .any(|event| self.channel(event).is_some())
+    }
+}
+
+impl FromIterator<(Row, Choice)> for Channels {
+    fn from_iter<T: IntoIterator<Item = (Row, Choice)>>(choices: T) -> Self {
+        let stored = choices.into_iter().filter_map(|(row, choice)| {
+            let channel = match choice {
+                Choice::Follow => return None,
+                Choice::Off => None,
+                Choice::Channel(channel) => Some(channel),
+            };
+            Some((row.key().to_owned(), channel))
+        });
+        Self(stored.collect())
     }
 }
 
@@ -171,25 +134,18 @@ fn encode(payload: &LogPayload) -> sqlx::Result<Value> {
 pub async fn channel(
     executor: impl PgExecutor<'_>,
     guild: i64,
-    source: Source,
+    event: Event,
 ) -> sqlx::Result<Option<i64>> {
-    Ok(Channels::load(executor, guild).await?.channel(source))
+    Ok(Channels::load(executor, guild).await?.channel(event))
 }
 
-pub async fn with_channel(
+pub async fn keeping_texts(
     executor: impl PgExecutor<'_>,
-    source: Source,
     guilds: &[i64],
 ) -> sqlx::Result<HashSet<i64>> {
-    let found = sqlx::query_scalar!(
-        "SELECT guild_id FROM mod_log_channels
-         WHERE source = $1 AND channel_id IS NOT NULL AND guild_id = ANY($2)",
-        source.as_str(),
-        guilds
-    )
-    .fetch_all(executor)
-    .await?;
-    Ok(found.into_iter().collect())
+    let each = Channels::load_each(executor, guilds).await?;
+    let keeping = each.into_iter().filter(|(_, channels)| channels.keeps_texts());
+    Ok(keeping.map(|(guild, _)| guild).collect())
 }
 
 pub async fn lock(conn: &mut PgConnection, guild: i64) -> sqlx::Result<()> {
@@ -205,18 +161,16 @@ pub async fn lock(conn: &mut PgConnection, guild: i64) -> sqlx::Result<()> {
 pub async fn choose(
     conn: &mut PgConnection,
     guild: i64,
-    source: Source,
+    row: impl Into<Row>,
     choice: Choice,
 ) -> sqlx::Result<()> {
-    if source == Source::Messages && !matches!(choice, Choice::Channel(_)) {
-        forget_server(&mut *conn, guild).await?;
-    }
+    let key = row.into().key();
     let channel = match choice {
         Choice::Follow => {
             sqlx::query!(
                 "DELETE FROM mod_log_channels WHERE guild_id = $1 AND source = $2",
                 guild,
-                source.as_str()
+                key
             )
             .execute(conn)
             .await?;
@@ -232,7 +186,7 @@ pub async fn choose(
          VALUES ($1, $2, $3)
          ON CONFLICT (guild_id, source) DO UPDATE SET channel_id = EXCLUDED.channel_id",
         guild,
-        source.as_str(),
+        key,
         channel
     )
     .execute(conn)
@@ -244,14 +198,15 @@ pub async fn write(
     conn: &mut PgConnection,
     guild: i64,
     slot: Slot,
-    source: Source,
+    event: Event,
     key: &str,
     message: Value,
 ) -> sqlx::Result<bool> {
-    let Some(channel) = channel(&mut *conn, guild, source).await? else {
+    let Some(channel) = channel(&mut *conn, guild, event).await? else {
         return Ok(false);
     };
-    let key = format!("{}:{key}", source.as_str());
+    // Without the event, or what an older binary queued would be posted twice.
+    let key = format!("{}:{key}", event.source().key());
     send(conn, guild, slot, channel, &key, message).await
 }
 
@@ -290,12 +245,17 @@ pub async fn write_change(
     conn: &mut PgConnection,
     guild: i64,
     by: Editor,
-    sources: &[Source],
+    event: Event,
+    affected: &[Source],
     change: Change<'_>,
 ) -> sqlx::Result<()> {
     let channels = Channels::load(&mut *conn, guild).await?;
-    let told: BTreeSet<i64> =
-        sources.iter().filter_map(|source| channels.channel(*source)).collect();
+    let told: BTreeSet<i64> = affected
+        .iter()
+        .flat_map(|source| source.events())
+        .chain([&event])
+        .filter_map(|event| channels.channel(*event))
+        .collect();
 
     let at = Timestamp::now().as_microsecond();
     for channel in told {

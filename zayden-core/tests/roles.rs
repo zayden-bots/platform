@@ -880,9 +880,8 @@ async fn a_change_settled_by_someone_else_is_not_logged(pool: PgPool) {
         .unwrap();
     let settle = async || {
         let entry = json!({ "embeds": [{ "title": "t", "description": "d" }] });
-        role_grants::settle(&pool, &claim, Outcome::Placed, Some(entry))
-            .await
-            .unwrap();
+        let entry = Some((mod_log::Event::RoleGrantsGiven, entry));
+        role_grants::settle(&pool, &claim, Outcome::Placed, entry).await.unwrap();
         logged(&pool).await.len()
     };
 

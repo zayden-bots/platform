@@ -19,7 +19,7 @@ use super::{
     reason,
 };
 use crate::applications::Slot;
-use crate::mod_log::{self, Source};
+use crate::mod_log::{self, Event};
 
 pub async fn tidy(pool: &PgPool, guild: i64, slot: Slot) -> sqlx::Result<()> {
     sqlx::query!(
@@ -266,7 +266,7 @@ pub async fn settle(
     pool: &PgPool,
     claim: &Claim,
     outcome: Outcome,
-    entry: Option<Value>,
+    entry: Option<(Event, Value)>,
 ) -> sqlx::Result<()> {
     let mut tx = pool.begin().await?;
 
@@ -304,11 +304,10 @@ pub async fn settle(
     };
 
     if settled.rows_affected() > 0 {
-        if let Some(entry) = entry {
+        if let Some((event, entry)) = entry {
             let stamp = claim.stamp.as_microsecond();
             let key = format!("{}:{}:{stamp}", claim.user, claim.role);
-            let source = Source::RoleGrants;
-            mod_log::write(&mut tx, claim.guild, claim.slot, source, &key, entry)
+            mod_log::write(&mut tx, claim.guild, claim.slot, event, &key, entry)
                 .await?;
         }
         let wanted_by = sqlx::query_scalar!(

@@ -2,7 +2,7 @@ use sqlx::PgConnection;
 
 use super::settings_store::lock;
 use crate::applications::Slot;
-use crate::mod_log::{Change, Editor, Source, write_change};
+use crate::mod_log::{Change, Editor, Event, write_change};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Area {
@@ -60,6 +60,6 @@ impl Area {
             head: &head,
             lines,
         };
-        write_change(conn, guild, by, &[Source::Settings], change).await
+        write_change(conn, guild, by, Event::SettingsChanged, &[], change).await
     }
 }
